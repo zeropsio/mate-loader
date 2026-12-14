@@ -127,6 +127,30 @@ func TestLoaderOfferNoNewerThanGoodIsNotStaged(t *testing.T) {
 	}
 }
 
+// lead 12-14: a loader the run armed reported itself a timer period after its promotion; the run that arms
+// it asks for a run right after it (the wake counter past the run's, the wake service started).
+func TestLoaderArmedAsksForARunAfterThisOne(t *testing.T) {
+	w := newWorld(t)
+	w.installed("1.0.0", "9.0.0", true)
+	os.MkdirAll(filepath.Join(w.dir, "loader"), 0o755)
+	os.WriteFile(filepath.Join(w.dir, "loader", "boot.json"), []byte(`{"good":{"version":"1.0.2","sha256":"aa"}}`), 0o644)
+	w.hqOffers("auto", map[string]Offer{"loader": w.offer("loader", "1.0.3", nil)})
+	w.runOnce()
+	if _, err := os.Lstat(filepath.Join(w.dir, "loader", "next")); err != nil {
+		t.Fatalf("loader 1.0.3 not armed\n%s", w.logText())
+	}
+	if !slices.Contains(w.sd.Calls, "start mate-loader-wake.service") || ReadWake(w.dir) <= w.rec().WakeConsumed {
+		t.Fatalf("no run asked after the arming run: calls %v, wake %d consumed %d", w.sd.Calls, ReadWake(w.dir), w.rec().WakeConsumed)
+	}
+	// the bootstrap dropped it (rejected before): the next run arms it again and asks for no run
+	os.Remove(filepath.Join(w.dir, "loader", "next"))
+	w.sd.Calls = nil
+	w.runOnce()
+	if _, err := os.Lstat(filepath.Join(w.dir, "loader", "next")); err != nil || slices.Contains(w.sd.Calls, "start mate-loader-wake.service") {
+		t.Fatalf("a loader armed again asked for a run again: calls %v\n%s", w.sd.Calls, w.logText())
+	}
+}
+
 // a loader update request ended "failed: version 1.2.14 not reached" while mate-boot promoted
 // 1.2.14 the same minute. A staged loader's receipt waits for the bootstrap's good, then says committed.
 func TestLoaderRequestWaitsForThePromotion(t *testing.T) {

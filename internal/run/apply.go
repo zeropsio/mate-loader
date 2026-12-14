@@ -3,12 +3,15 @@ package run
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/zeropsio/mate-loader/internal/gate"
 	"github.com/zeropsio/mate-loader/internal/plan"
 	"github.com/zeropsio/mate-loader/internal/record"
 	"github.com/zeropsio/mate-loader/internal/release"
+	"github.com/zeropsio/mate-loader/internal/units"
 )
 
 // apply runs the planned steps for what was staged, then restarts and receipts.
@@ -22,6 +25,8 @@ func (r *Runner) apply(ctx context.Context, staged map[string]Staged) {
 		// after the switch-time policy read, as Mate and zcp are (review 12-13)
 		if err := symlink(filepath.Join(s.Dir, "mate-loader"), filepath.Join(r.Cfg.Dir, "loader", "next")); err != nil {
 			r.logf("loader next: %v", err)
+		} else {
+			r.wakeAfter(s.Manifest.SHA256)
 		}
 	}
 	// a step that marks its component bad is planned again without it (a failed zcp must not keep
@@ -315,4 +320,29 @@ func (r *Runner) devRequested(comp string) bool {
 		}
 	}
 	return false
+}
+
+// wakeAfter asks for a run right after this one, past this run's wake: the bootstrap promotes the loader
+// this run armed once the run ends, and that run is the new loader's first, so HQ hears it at once and not
+// at the timer's next run (prod 12-14: loader 1.4.0 promoted at 15:03:59 on a Mate, reported at 15:23). The
+// wake service starts the loader until a run consumed the counter, which this run, having read it at its
+// start, does not. The bootstrap installed on a Mate is never replaced by a loader release, so this is the
+// loader's to ask. Once per loader (loader/woke holds its sha256): a loader the bootstrap drops (rejected
+// before, a manifest that does not match) is armed again by every run and must not wake the next one.
+func (r *Runner) wakeAfter(sha string) {
+	woke := filepath.Join(r.Cfg.Dir, "loader", "woke")
+	if b, err := os.ReadFile(woke); err == nil && strings.TrimSpace(string(b)) == sha {
+		return
+	}
+	if err := record.WriteAtomic(woke, []byte(sha+"\n"), 0o644); err != nil {
+		r.logf("loader next: no run after this one: %v", err)
+		return
+	}
+	if _, err := Wake(r.Cfg.Dir); err != nil {
+		r.logf("loader next: no run after this one: %v", err)
+		return
+	}
+	if err := r.SD.Start(r.ctx, units.Wake); err != nil {
+		r.logf("loader next: no run after this one: %v", err)
+	}
 }
