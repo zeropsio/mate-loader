@@ -34,6 +34,10 @@ jobs:
             CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.Version=$V" -o "dist/$c-linux-amd64" "./cmd/$c"
           done
           # the packed forms a loader from 1.4 downloads in their place (release.Asset Encoding/Of)
+          # <name>.zst beside each binary, named packed in release.json (encoding zstd, of <name>): a loader
+          # from 1.4.0 stages it, an older one picks the first platform match, the plain binary.
+          # TODO(raw-end): drop the plain binaries only once hq_mate_versions shows every Mate's loader at
+          # >= 1.4.0 (none older, no Mate uncrossed); until then both are published.
           for c in mate-loader mate-boot; do zstd -19 --long=27 -q "dist/$c-linux-amd64" -o "dist/$c-linux-amd64.zst"; done
       - name: release.json
         run: |
