@@ -1,9 +1,9 @@
-// Package stage places verified artifacts in the loader's store (design §3, §7, §8; C1, C8):
-// versions/<component>/<version>/ holding the payload, manifest.json (the signed envelope) and
-// .verified. Bytes come from a URL list (HQ's bucket first, GitHub second); nothing is believed
-// before the manifest's signature (under the trusted root), its size and its sha256 agree.
+// Package stage places verified artifacts in the loader's store:
+// versions/<component>/<version>/ holding the payload, manifest.json (the release entry it was
+// checked against) and .verified. Bytes come from a URL list (HQ's bucket first, GitHub second);
+// nothing is believed before its size and sha256 agree with the release's release.json.
 //
-// Classes (run.Class*): a bad signature, or bytes no carrier delivers right, is bad-artifact; a
+// Classes (run.Class*): bytes no carrier delivers right are bad-artifact; a
 // full disk is no-space; a deadline is timeout; anything else is transient. A verified download is
 // kept under .dl/<sha256> until its extraction succeeds, so a retry after no-space reuses it.
 package stage

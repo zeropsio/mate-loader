@@ -1,5 +1,5 @@
 // Package plan orders a switch of the Mate and zcp so that every pair the container passes
-// through, the recovery pair included, meets both signed floors (section 6 of the design).
+// through, the recovery pair included, meets both floors its releases state.
 package plan
 
 import (

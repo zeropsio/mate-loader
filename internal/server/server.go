@@ -1,4 +1,4 @@
-// Package server is the loader's client of the server's loopback protocol 3 (C3c).
+// Package server is the loader's client of the server's loopback protocol 3.
 package server
 
 import (

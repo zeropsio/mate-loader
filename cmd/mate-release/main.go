@@ -1,4 +1,4 @@
-// Command mate-release writes a release's release.json (design C8, revision 6): the plain metadata a
+// Command mate-release writes a release's release.json: the plain metadata a
 // GitHub release carries beside its assets. Nothing is signed; HQ fetches the release from GitHub and
 // a detached Mate reads it from GitHub over TLS. Each asset's size and sha256 are computed from the
 // file, which is the integrity every Mate checks.

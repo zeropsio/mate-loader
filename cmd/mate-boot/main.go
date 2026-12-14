@@ -1,4 +1,4 @@
-// Command mate-boot is the bootstrap under the release loader (design §3, §7, §9): written once,
+// Command mate-boot is the bootstrap under the release loader: written once,
 // changed only by a container recipe. It keeps the units, picks which loader runs (good, or prev
 // after three failed runs in a row or 24 h without a discovery), proves a staged newer loader on
 // throwaway state before promoting it, and takes no network action.

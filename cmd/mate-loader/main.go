@@ -1,4 +1,4 @@
-// mate-loader is the loader's one binary (section 3): run (the oneshot), wake (the wake service),
+// mate-loader is the loader's one binary: run (the oneshot), wake (the wake service),
 // gate-exec (a slot's ExecStart), wdfeed (the watchdog feeder), off and status.
 package main
 

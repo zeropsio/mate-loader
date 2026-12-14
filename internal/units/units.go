@@ -1,4 +1,4 @@
-// Package units holds the fixed unit text mate-boot writes (design §3, C5, C10, C11). The server's
+// Package units holds the fixed unit text mate-boot writes. The server's
 // environment that changes (the live env store, which carries secrets and is rewritten by the
 // platform) is read when a slot starts, by the gate shim through internal/launchenv, never baked
 // into a unit file.

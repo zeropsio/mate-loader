@@ -1,4 +1,4 @@
-// Package launchenv builds a slot server's process environment (design C3b): everything
+// Package launchenv builds a slot server's process environment: everything
 // `zcp service start mate` gives today, then the loader's own variables. Today's order is kept: the
 // unit's environment, the container's live env store over it, zcp init's identity file over that,
 // then the launch lines (public prefix and the files the server reports in). The store and the file

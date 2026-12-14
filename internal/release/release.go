@@ -1,4 +1,4 @@
-// Package release reads release.json (design C8, revision 6): the plain metadata each GitHub release
+// Package release reads release.json: the plain metadata each GitHub release
 // carries beside its assets. Nothing is signed. HQ fetched the release from GitHub and serves it; a
 // detached Mate reads it from GitHub over TLS. What the loader checks is integrity: every download's
 // size and sha256 against what release.json states, and the release's own claims (component,

@@ -1,4 +1,4 @@
-// Package gate is C3a: the loader holds a unix socket during a run; each slot's gate-exec shim says
+// Package gate is the slot gate: the loader holds a unix socket during a run; each slot's gate-exec shim says
 // hello, gets its attempt, and passes the connection to the server as fd 4, which says prepared and
 // waits for go. No go (EOF) means the server exits 0 touching nothing.
 package gate

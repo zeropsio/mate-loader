@@ -1,9 +1,9 @@
-// Package ghlatest reads each component's latest stable release on GitHub over TLS (design section 4,
-// revision 6): https://github.com/<repo>/releases/latest/download/release.json, the asset then from
+// Package ghlatest reads each component's latest stable release on GitHub over TLS:
+// https://github.com/<repo>/releases/latest/download/release.json, the asset then from
 // releases/download/v<version>/. No index, no signature: GitHub marks latest only after every asset
-// is up (C8). A run reads it when HQ gave no usable answer or HQ's catalog has not changed for 24 h; at
+// is up. A run reads it when HQ gave no usable answer or HQ's catalog has not changed for 24 h; at
 // most once an hour per Mate, on a slot spread by a hash of the project id, with a doubling backoff on
-// 403 and 429 (GitHub's shared quota, row K7). The next eligible time is kept in the record
+// 403 and 429 (GitHub's shared quota). The next eligible time is kept in the record
 // (NextIndexAt), so it survives runs and boots.
 package ghlatest
 

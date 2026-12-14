@@ -1,5 +1,5 @@
 // Package run is the loader's oneshot: local first, then discovery under a guard, then the planned
-// switches, every effect preceded by a durable record write (sections 5-7 of the design).
+// switches, every effect preceded by a durable record write.
 package run
 
 import (

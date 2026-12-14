@@ -1,4 +1,4 @@
-// Package hqask asks HQ which versions a container should run (design §4, C6). HQ is a carrier:
+// Package hqask asks HQ which versions a container should run. HQ is a carrier:
 // what it offers is checked by the orchestrator (release.Check) and by sha256 when staged, never
 // here; binding the policy is the orchestrator's (internal/run). The project key goes to HQ's origin only: redirects are not followed, and the
 // bucket URLs HQ names are fetched without it (internal/stage).
