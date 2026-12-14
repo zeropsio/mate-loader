@@ -30,6 +30,7 @@ func (s *Store) fetch(ctx context.Context, m release.Manifest, offer run.Offer, 
 		if len(purls) > 0 {
 			err := s.unpack(ctx, m, purls, dl)
 			if err == nil {
+				s.logf("%s %s: %s staged from packed %s (%d bytes for %d)", m.Component, m.Version, m.Asset, p.Asset, p.Size, m.Size)
 				return nil
 			}
 			var ce *run.ClassedError
