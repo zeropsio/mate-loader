@@ -1,0 +1,111 @@
+# The loader's contract
+
+What other parts read and write of a container the release loader owns. The code is the authority;
+each section names its owner. zcp's side of the same seam is `zeropsio/zcp:docs/mate-contract.md`
+(The release loader).
+
+## Files
+
+| path | what | owner |
+|---|---|---|
+| `/var/lib/mate-loader/` | the store: the record, `versions/<component>/<version>/`, `inbox/`, `loader/` | `internal/units` |
+| `/var/lib/mate-loader/state.json` | the public projection of the record, rewritten after every change; its presence is what makes a container loader-owned | `internal/run/state.go` |
+| `/var/lib/mate-loader/inbox/` | requests, one JSON file each | `internal/run/requests.go` |
+| `/var/lib/mate-loader/mate-current` | symlink to the committed Mate's directory | `internal/run/mate.go` |
+| `/usr/local/bin/zcp` | symlink to the committed zcp | `internal/run/mate.go` |
+| `/var/lib/mate-loader/loader/boot.json` | the bootstrap's record: good and previous loader | `cmd/mate-boot` |
+| `/run/mate-loader/gate.sock` | the gate a slot's server is started through (held during a run) | `internal/gate` |
+
+A component's directory holds the payload (`zcp`, or the Mate under `package/` with its
+dependencies in `package/node_modules` and an executable `package/bin/mate`), `manifest.json` (the
+release entry it was checked against) and `.verified`.
+
+## Requests
+
+A writer writes `inbox/<id>.json` to a dot-named temp file and renames it: the rename is acceptance,
+and a request is read whole or not at all. Requests are taken in arrival order (the file's mtime,
+the name breaking a tie); an id already known is taken once. A file is removed only after the record
+holds it.
+
+```json
+{"id": "<uuid>", "kind": "update", "targets": {"mate": "", "zcp": "9.430.0"}}
+```
+
+- `targets` is an object of component (`mate`, `zcp`) to bare version; `""` is the newest the
+  policy allows; a leading `v` is dropped. Any other shape is refused.
+- Kinds:
+  - `update`: install the targets. The version is decided when the request is taken: the named
+    one, else what the browser was offered.
+  - `dev`: install a dev build: `"artifacts": {"<component>": {"path": "...", "version": "..."}}`.
+    Refused against production, without an active pin, or naming no artifact. A Mate artifact must
+    be a `.tgz` (extracted); any other file is a binary. The file must stay until the receipt is done.
+  - `restart`: a handover onto the committed pair.
+  - `pin` (`reason`, `until`: default 24 h, at most 7 days) and `pin-end`: while a pin is active
+    the loader takes no release on its own, only one a person's request names.
+  - `hold-local` (at most 30 min) and `release-local`: a maintenance hold; staging waits.
+  - `off` and `on`: stop the Mate until `on`, and start it again; each drops a pending one of the other.
+  - `wake`: ask for a run.
+- A request that cannot be read or has an unknown kind is refused with a done, failed receipt.
+
+## state.json
+
+Schema 1 (`internal/run/state.go`). Readers must ignore fields they do not know.
+
+| field | meaning |
+|---|---|
+| `schema` | 1 |
+| `phase` | the run's phase; `off` once `mate-loader off` stopped it |
+| `committed` | per component (`mate`, `zcp`, and `loader`: the bootstrap's good loader) the committed version |
+| `zcpGeneration` | bumps on every zcp commit; the server rotates idle sessions on it |
+| `available` | per component the newest discovered version that is newer than committed and still eligible |
+| `offer` | per component the version an attended update installs now, recovery from a dev build whose pin ended included; `{}` when none. A page shows Update when it is not empty and holds no rule of its own |
+| `policy` | the organization's update policy as stored (`hold` or `auto`), `unknown` before any |
+| `lastAsk`, `lastAskError` | the last ask of HQ and its error |
+| `lastDiscovery` | the last successful discovery (HQ or GitHub) |
+| `waiting` | per component what an update waits on |
+| `failed` | per component the newest failed version still not eligible: `version`, `why`, `class`, `at`, `until` (absent for a permanent mark) |
+| `requests` | each request with its receipt: `id`, `kind`, `targets`, `at`, `done`, `outcome`, `resolved`, `result` (`pending`, then `committed`, `failed`, `partial`, `held` or `done`) |
+| `capabilities` | per component the capability list of the committed version's release |
+| `pin` | the active pin (`reason`, `until`) or null |
+| `abandoned` | an attempt given up, or null |
+| `enabled` | false after `off` until `on` |
+| `serving` | the committed Mate version while idle and a server is ready, else null |
+
+A failure class is `bad-artifact` (permanent), `no-space`, `timeout` or `transient` (back-off).
+
+## Units
+
+Written by `mate-boot units` from `internal/units`; enabled: `mate-server.socket`, `mate-loader.timer`,
+`mate-loader-inbox.path`, `mate-loader.service`, `zcp-work.service`. Also `mate-socket-hold.service`,
+`mate-server@.service` (a slot; its ExecStart is `mate-loader gate-exec`) and `mate-loader-wake.service`.
+A new inbox file wakes a run through the path unit. The server's changing environment (the live env
+store) is read when a slot starts (`internal/launchenv`), never written into a unit.
+
+## The server
+
+A slot's server is started through the gate: the shim says hello, gets its attempt and passes the
+connection to the server as fd 4; the server says prepared and waits for go. No go (end of file)
+means the server exits 0 touching nothing. During a run the loader talks to the server on
+`127.0.0.1:3773` under `/api/mate/update/`: `readiness` (protocol, version, bootId, phase
+`candidate` or `committed`, attempt, schema, ready, blockers), `drain`, `cancel`, `exit`, `commit` and
+`abandon` (`internal/server`). A Mate release declares `mate.contract` in its `package.json`; one
+without it is never started.
+
+A staged zcp is smoke-tested with `zcp version` and `zcp selfcheck --mate` before it is committed.
+
+## Releases
+
+Each component's GitHub release carries `release.json` (`internal/release`, written by
+`mate-release`): each asset's size and sha256, the component, repository, channel and platform, and
+floors. Nothing is signed: every download is checked against it. The loader asks HQ first (project
+key to HQ's origin only, redirects not followed); without a usable answer, or when HQ's catalog has
+not changed for 24 h, it reads `releases/latest/download/release.json` on GitHub, at most once an
+hour per Mate with back-off on 403 and 429 (`internal/ghlatest`). A switch of the Mate and zcp is
+ordered so that every pair passed through meets both floors (`internal/plan`).
+
+## Self-recovery
+
+`mate-boot` runs the previous loader instead of the good one after 3 consecutive failed runs, or
+when a promoted loader has not discovered within 24 h; an environment failure (exit 75) does not
+count. This is the bootstrap keeping a working loader, not a rollback of a release: releases are
+fixed forward.
