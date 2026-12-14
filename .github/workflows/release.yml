@@ -1,0 +1,57 @@
+# Loader release (design C7, C8, C12, revision 6: nothing signed). A tag v<version> builds mate-loader
+# and mate-boot for linux/amd64, writes release.json (each asset's size and sha256), and publishes a
+# draft release that becomes public only when every asset is uploaded (never --clobber: an existing
+# asset with other bytes fails the run). HQ reads the release from GitHub itself (anonymous intake every
+# 5 min); a detached Mate reads releases/latest/download/release.json. No secret beyond GITHUB_TOKEN.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: test
+        run: go vet ./... && go test ./...
+      - name: build
+        run: |
+          set -euo pipefail
+          V="${GITHUB_REF_NAME#v}"
+          echo "V=$V" >> "$GITHUB_ENV"
+          mkdir -p dist
+          go build -o mate-release ./cmd/mate-release
+          # mate-release is also the tool z3's release workflow downloads (MATE_RELEASE_TOOL_URL/SHA256)
+          for c in mate-loader mate-boot mate-release; do
+            CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.Version=$V" -o "dist/$c-linux-amd64" "./cmd/$c"
+          done
+      - name: release.json
+        run: |
+          set -euo pipefail
+          ./mate-release release-json --dir dist --repository "$GITHUB_REPOSITORY" --component loader --version "$V" \
+            --protocol 1 --asset mate-loader-linux-amd64 --asset mate-boot-linux-amd64 > dist/release.json
+          cat dist/release.json
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd dist
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft --title "$GITHUB_REF_NAME" --notes "mate-loader $V" --verify-tag
+          sha256sum mate-release-linux-amd64
+          for f in mate-loader-linux-amd64 mate-boot-linux-amd64 mate-release-linux-amd64 release.json; do
+            if gh release download "$GITHUB_REF_NAME" -p "$f" -O "/tmp/have-$f" 2>/dev/null; then
+              cmp -s "$f" "/tmp/have-$f" || { echo "::error::$f exists on the release with other bytes"; exit 1; }
+            else
+              gh release upload "$GITHUB_REF_NAME" "$f"
+            fi
+          done
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest

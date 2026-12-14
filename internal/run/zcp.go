@@ -1,0 +1,128 @@
+package run
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"time"
+
+	"github.com/zeropsio/mate-loader/internal/record"
+)
+
+// The worker runs the binary behind <dir>/zcp-work (its ExecStart), agents the one behind
+// /usr/local/bin/zcp; a candidate worker never moves the agents' link before it is judged (section 6).
+
+func (r *Runner) zcpBin(v string) (string, bool) {
+	s, ok := r.Stage.Has("zcp", v)
+	return filepath.Join(s.Dir, "zcp"), ok
+}
+
+// prepareZcp: private smoke beside the Mate the zcp will run with (mate: the pair's candidate at a
+// birth or a together step, else the committed one), then the worker on the new binary (revision 7 D9: no hold;
+// zcp's acceptance of a request is its durable rename). Found in testing: a birth smoked zcp against state.json, which commits no Mate yet.
+func (r *Runner) prepareZcp(ctx context.Context, v record.Version, mate string) error {
+	bin, ok := r.zcpBin(v.Version)
+	if !ok {
+		return &ClassedError{ClassTransient, fmt.Errorf("zcp %s not staged", v.Version)}
+	}
+	if r.Smoke != nil {
+		sctx, cancel := context.WithTimeout(ctx, r.T.Smoke)
+		err := r.Smoke(sctx, bin, mate)
+		timedOut := sctx.Err() != nil
+		cancel()
+		if err != nil {
+			// a smoke cut by its timeout or exiting 75 says the environment failed, not the binary
+			class := ClassBad
+			if timedOut || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || errors.Is(err, ErrEnv) {
+				class = ClassTransient
+			}
+			return &ClassedError{class, fmt.Errorf("zcp %s smoke: %w", v.Version, err)}
+		}
+	}
+	trial := v
+	r.rec.ZcpTrial = &trial
+	if err := r.save(); err != nil {
+		return &ClassedError{ClassTransient, err}
+	}
+	if err := symlink(bin, filepath.Join(r.Cfg.Dir, "zcp-work")); err != nil {
+		return err
+	}
+	if err := r.SD.Restart(ctx, WorkUnit); err != nil {
+		return &ClassedError{ClassTransient, err}
+	}
+	// Type=notify: active means READY=1 was sent. It must stay active (no restart loop).
+	end := time.Now().Add(r.T.ZcpReady)
+	for time.Now().Before(end) {
+		st, _ := r.SD.State(ctx, WorkUnit)
+		if st.Active == "active" {
+			time.Sleep(r.T.Guard)
+			if st2, _ := r.SD.State(ctx, WorkUnit); st2.Active == "active" && st2.MainPID == st.MainPID {
+				return nil
+			}
+		}
+		if st.Active == "failed" {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return &ClassedError{ClassBad, fmt.Errorf("zcp %s: the worker never reported ready", v.Version)}
+}
+
+// revertWork points the worker back at the committed zcp.
+func (r *Runner) revertWork(ctx context.Context) {
+	if c, ok := r.rec.Committed["zcp"]; ok {
+		if bin, ok := r.zcpBin(c.Version); ok {
+			_ = symlink(bin, filepath.Join(r.Cfg.Dir, "zcp-work"))
+		}
+	}
+	_ = r.SD.Restart(ctx, WorkUnit)
+	if r.rec.ZcpTrial != nil {
+		r.rec.ZcpTrial = nil
+		_ = r.save()
+	}
+}
+
+// switchZcp is a zcp step alone: no server is touched.
+func (r *Runner) switchZcp(ctx context.Context, v record.Version) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.prepareZcp(ctx, v, r.rec.Committed["mate"].Version); err != nil {
+		r.revertWork(ctx)
+		r.rec.MarkFailed("zcp", v.Version, ClassOf(err), err.Error(), r.now())
+		_ = r.save()
+		return err
+	}
+	r.rec.Attempt = &record.Attempt{Seq: r.rec.Seq + 1, BootID: r.BootID(), Pair: map[string]record.Version{"zcp": v}, Kind: "zcp"}
+	r.rec.Seq++
+	r.rec.Commit()
+	r.rec.Attempt = nil
+	if err := r.save(); err != nil {
+		return err
+	}
+	r.links()
+	r.logf("zcp %s committed (generation %d)", v.Version, r.rec.ZcpGen)
+	return nil
+}
+
+// ensureWork keeps the worker running on the committed zcp (section 7, boot).
+func (r *Runner) ensureWork(ctx context.Context) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.rec.Committed["zcp"]; !ok {
+		return
+	}
+	r.links()
+	// an imported zcp is the crossing zcp itself (zcp cross-loader imports only its own binary), which
+	// has the work verb: the worker runs on it from the crossing on (review 12-13: side work stopped
+	// until the next zcp release)
+	if _, ok := r.Stage.Has("zcp", r.rec.Committed["zcp"].Version); !ok {
+		if st, _ := r.SD.State(ctx, WorkUnit); st.Active == "active" || st.Active == "activating" {
+			_ = r.SD.Stop(ctx, WorkUnit)
+		}
+		return
+	}
+	if st, _ := r.SD.State(ctx, WorkUnit); st.Active != "active" && st.Active != "activating" {
+		_ = r.SD.Start(ctx, WorkUnit)
+	}
+}
