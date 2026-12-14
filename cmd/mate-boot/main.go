@@ -1,7 +1,8 @@
-// Command mate-boot is the bootstrap under the release loader: written once,
-// changed only by a container recipe. It keeps the units, picks which loader runs (good, or prev
-// after three failed runs in a row or 24 h without a discovery), proves a staged newer loader on
-// throwaway state before promoting it, and takes no network action.
+// Command mate-boot is the bootstrap under the release loader: installed and
+// replaced only by mate-boot install --from (zcp's birth or crossing), never by the loader. It
+// keeps the units, picks which loader runs (good, or prev after three failed runs in a row or 24 h
+// without a discovery), proves a staged newer loader on throwaway state before promoting it, and
+// takes no network action.
 //
 //	mate-boot run [args]       one loader run (mate-loader.service)
 //	mate-boot wake             mate-loader wake, or a direct start when the loader cannot (mate-loader-wake.service)

@@ -18,7 +18,7 @@ each section names its owner. zcp's side of the same seam is `zeropsio/zcp:docs/
 
 A component's directory holds the payload (`zcp`, or the Mate under `package/` with its
 dependencies in `package/node_modules` and an executable `package/bin/mate`), `manifest.json` (the
-release entry it was checked against) and `.verified`.
+release entry it was checked against), the release's `release.json` and `.verified`.
 
 ## Requests
 
@@ -37,8 +37,8 @@ holds it.
   - `update`: install the targets. The version is decided when the request is taken: the named
     one, else what the browser was offered.
   - `dev`: install a dev build: `"artifacts": {"<component>": {"path": "...", "version": "..."}}`.
-    Refused against production, without an active pin, or naming no artifact. A Mate artifact must
-    be a `.tgz` (extracted); any other file is a binary. The file must stay until the receipt is done.
+    Refused against production or an unreadable environment, without an active pin, or naming no
+    artifact. A Mate artifact must be a `.tgz` or `.tar.gz` (extracted); any other file is a binary. The file must stay until the receipt is done.
   - `restart`: a handover onto the committed pair.
   - `pin` (`reason`, `until`: default 24 h, at most 7 days) and `pin-end`: while a pin is active
     the loader takes no release on its own, only one a person's request names.
@@ -99,8 +99,9 @@ Each component's GitHub release carries `release.json` (`internal/release`, writ
 `mate-release`): each asset's size and sha256, the component, repository, channel and platform, and
 floors. Nothing is signed: every download is checked against it. The loader asks HQ first (project
 key to HQ's origin only, redirects not followed); without a usable answer, or when HQ's catalog has
-not changed for 24 h, it reads `releases/latest/download/release.json` on GitHub, at most once an
-hour per Mate with back-off on 403 and 429 (`internal/ghlatest`). A switch of the Mate and zcp is
+not changed for 24 h, it reads the Mate's and zcp's `releases/latest/download/release.json` on GitHub,
+at most once an hour per Mate with back-off on 403 and 429 (`internal/ghlatest`). A loader release
+comes only through HQ, or with zcp's carried loader version at a birth or crossing. A switch of the Mate and zcp is
 ordered so that every pair passed through meets both floors (`internal/plan`).
 
 ## Self-recovery

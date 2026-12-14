@@ -1,6 +1,6 @@
 // Package stage places verified artifacts in the loader's store:
 // versions/<component>/<version>/ holding the payload, manifest.json (the release entry it was
-// checked against) and .verified. Bytes come from a URL list (HQ's bucket first, GitHub second);
+// checked against), release.json and .verified. Bytes come from a URL list (HQ's bucket first, GitHub second);
 // nothing is believed before its size and sha256 agree with the release's release.json.
 //
 // Classes (run.Class*): bytes no carrier delivers right are bad-artifact; a
