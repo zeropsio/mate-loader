@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -33,6 +34,23 @@ type Asset struct {
 	Arch   string `json:"arch,omitempty"`
 	Size   int64  `json:"size"`
 	SHA256 string `json:"sha256"`
+	// Encoding and Of make a packed asset: Of's bytes compressed by Encoding (EncodingZstd), listed after
+	// Of. A loader that knows the encoding downloads it in place of Of and checks what it decodes against
+	// Of's size and sha256; one that does not (loaders before 1.4) never picks it, since its platform's
+	// first match is Of.
+	Encoding string `json:"encoding,omitempty"`
+	Of       string `json:"of,omitempty"`
+}
+
+// EncodingZstd is a packed asset compressed by zstd (a window of at most 128 MiB, zstd --long=27).
+const EncodingZstd = "zstd"
+
+// Packed is the packed form of a manifest's asset the loader downloads instead of it.
+type Packed struct {
+	Asset    string `json:"asset"`
+	Encoding string `json:"encoding"`
+	Size     int64  `json:"size"`
+	SHA256   string `json:"sha256"`
 }
 
 // Release is release.json.
@@ -66,6 +84,7 @@ type Manifest struct {
 	Schema       int               `json:"schema,omitempty"`
 	Contract     int               `json:"contract,omitempty"`
 	Capabilities []string          `json:"capabilities,omitempty"`
+	Packed       *Packed           `json:"packed,omitempty"` // the asset's zstd form, when the release lists one
 }
 
 // Expect is what the loader wants of a release.
@@ -92,6 +111,9 @@ func Parse(raw []byte) (Release, error) {
 	for _, a := range r.Assets {
 		if err := CheckAsset(a); err != nil {
 			return Release{}, fmt.Errorf("release.json %s %s: %w", r.Component, r.Version, err)
+		}
+		if (a.Encoding == "") != (a.Of == "") || (a.Of != "" && !slices.ContainsFunc(r.Assets, func(o Asset) bool { return o.Name == a.Of && o.Encoding == "" })) {
+			return Release{}, fmt.Errorf("release.json %s %s: packed asset %s: encoding %q of %q", r.Component, r.Version, a.Name, a.Encoding, a.Of)
 		}
 	}
 	return r, nil
@@ -141,15 +163,25 @@ func (r Release) For(want Expect) (Manifest, error) {
 	if !ok {
 		return Manifest{}, fmt.Errorf("%s %s: no asset for %s/%s", r.Component, r.Version, want.OS, want.Arch)
 	}
-	return Manifest{Repository: r.Repository, Component: r.Component, Version: r.Version, Channel: r.Channel,
+	m := Manifest{Repository: r.Repository, Component: r.Component, Version: r.Version, Channel: r.Channel,
 		OS: a.OS, Arch: a.Arch, Asset: a.Name, Size: a.Size, SHA256: a.SHA256, Floors: r.Floors,
-		Protocol: r.Protocol, Schema: r.DBSchema, Contract: r.Contract, Capabilities: r.Capabilities}, nil
+		Protocol: r.Protocol, Schema: r.DBSchema, Contract: r.Contract, Capabilities: r.Capabilities}
+	for _, p := range r.Assets {
+		if p.Of == a.Name && p.Encoding == EncodingZstd {
+			m.Packed = &Packed{Asset: p.Name, Encoding: p.Encoding, Size: p.Size, SHA256: p.SHA256}
+			break
+		}
+	}
+	return m, nil
 }
 
 func (r Release) pick(want Expect) (Asset, bool) {
 	var neutral Asset
 	neutralOK := false
 	for _, a := range r.Assets {
+		if a.Encoding != "" {
+			continue // a packed asset stands in for its Of, never for itself
+		}
 		if want.Asset != "" {
 			if a.Name == want.Asset {
 				return a, true

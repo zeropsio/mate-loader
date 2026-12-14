@@ -52,6 +52,14 @@ type Store struct {
 	// FetchFloor is the least time one carrier gets for one artifact (0: 2 min); the deadline grows
 	// with the size at MinRate (audit F8: the run itself has no deadline).
 	FetchFloor time.Duration
+	// Log reports what a stage chose without failing (a packed download refused and the plain one taken).
+	Log func(format string, a ...any)
+}
+
+func (s *Store) logf(f string, a ...any) {
+	if s.Log != nil {
+		s.Log(f, a...)
+	}
 }
 
 // MinRate is the slowest transfer a carrier is allowed, in bytes per second.
@@ -192,7 +200,7 @@ func (s *Store) Stage(ctx context.Context, comp string, offer run.Offer, want re
 		if err := s.checkSpace(m.Size); err != nil {
 			return run.Staged{}, err
 		}
-		if err := s.download(ctx, m, urls, dl); err != nil {
+		if err := s.fetch(ctx, m, offer, urls, dl); err != nil {
 			return run.Staged{}, err
 		}
 	}

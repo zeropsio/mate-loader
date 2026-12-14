@@ -33,11 +33,14 @@ jobs:
           for c in mate-loader mate-boot mate-release; do
             CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.Version=$V" -o "dist/$c-linux-amd64" "./cmd/$c"
           done
+          # the packed forms a loader from 1.4 downloads in their place (release.Asset Encoding/Of)
+          for c in mate-loader mate-boot; do zstd -19 --long=27 -q "dist/$c-linux-amd64" -o "dist/$c-linux-amd64.zst"; done
       - name: release.json
         run: |
           set -euo pipefail
           ./mate-release release-json --dir dist --repository "$GITHUB_REPOSITORY" --component loader --version "$V" \
-            --protocol 1 --asset mate-loader-linux-amd64 --asset mate-boot-linux-amd64 > dist/release.json
+            --protocol 1 --asset mate-loader-linux-amd64 --asset mate-boot-linux-amd64 \
+            --asset mate-loader-linux-amd64.zst --asset mate-boot-linux-amd64.zst > dist/release.json
           cat dist/release.json
       - name: publish
         env:
@@ -47,7 +50,7 @@ jobs:
           cd dist
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft --title "$GITHUB_REF_NAME" --notes "mate-loader $V" --verify-tag
           sha256sum mate-release-linux-amd64
-          for f in mate-loader-linux-amd64 mate-boot-linux-amd64 mate-release-linux-amd64 release.json; do
+          for f in mate-loader-linux-amd64 mate-boot-linux-amd64 mate-loader-linux-amd64.zst mate-boot-linux-amd64.zst mate-release-linux-amd64 release.json; do
             if gh release download "$GITHUB_REF_NAME" -p "$f" -O "/tmp/have-$f" 2>/dev/null; then
               cmp -s "$f" "/tmp/have-$f" || { echo "::error::$f exists on the release with other bytes"; exit 1; }
             else

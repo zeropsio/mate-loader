@@ -25,6 +25,37 @@ func TestForPicksTheLoaderNotTheBootstrap(t *testing.T) {
 	}
 }
 
+// A packed asset stands in for the one it names: never picked itself, even listed first, and carried as
+// the manifest's Packed; one naming no plain asset of the release is refused.
+func TestPackedAsset(t *testing.T) {
+	r := rel()
+	packed := Asset{Name: "mate-loader-linux-amd64.zst", OS: "linux", Arch: "amd64", Size: 2, SHA256: sha, Encoding: EncodingZstd, Of: "mate-loader-linux-amd64"}
+	r.Assets = append([]Asset{packed}, r.Assets...)
+	b, _ := Encode(r)
+	m, err := Check(b, Expect{Component: Loader, OS: "linux", Arch: "amd64"})
+	if err != nil || m.Asset != "mate-loader-linux-amd64" || m.Packed == nil || m.Packed.Asset != packed.Name || m.Packed.Size != 2 {
+		t.Fatalf("%+v %v", m, err)
+	}
+	if m, err := Check(b, Expect{Component: Loader, Asset: "mate-boot-linux-amd64"}); err != nil || m.Packed != nil {
+		t.Fatalf("boot: %+v %v", m, err)
+	}
+	for name, mut := range map[string]func(*Asset){
+		"of nothing":  func(a *Asset) { a.Of = "missing" },
+		"of itself":   func(a *Asset) { a.Of = a.Name },
+		"no encoding": func(a *Asset) { a.Encoding = "" },
+		"no of":       func(a *Asset) { a.Of = "" },
+	} {
+		r := rel()
+		p := packed
+		mut(&p)
+		r.Assets = append(r.Assets, p)
+		b, _ := Encode(r)
+		if _, err := Parse(b); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
 func TestRefusals(t *testing.T) {
 	cases := map[string]func(*Release){
 		"dev channel":      func(r *Release) { r.Channel = "dev" },

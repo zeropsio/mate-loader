@@ -1,6 +1,7 @@
 package main
 
 import (
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,7 +19,7 @@ import (
 func parts(cfg run.Config) (run.Stager, run.Asker, run.IndexReader) {
 	test := !cfg.Production
 	allowHTTP := test && os.Getenv("MATE_LOADER_ALLOW_HTTP") == "1"
-	st := &stage.Store{Dir: filepath.Join(cfg.Dir, "versions"), AllowHTTP: allowHTTP}
+	st := &stage.Store{Dir: filepath.Join(cfg.Dir, "versions"), AllowHTTP: allowHTTP, Log: func(f string, a ...any) { log.Printf(f, a...) }}
 	hq := &hqask.Client{AllowHTTP: allowHTTP}
 	ix := &ghlatest.Reader{Repos: cfg.Repos}
 	if test {

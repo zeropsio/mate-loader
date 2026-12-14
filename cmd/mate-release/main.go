@@ -8,7 +8,9 @@
 //	    [--floor zcp=9.427.0] [--schema 42] [--protocol 1] [--contract 3] [--capability c] \
 //	    [--channel stable] > release.json
 //
-// An asset's os and arch come from "@os/arch" or else from a "-<os>-<arch>" in its name.
+// An asset's os and arch come from "@os/arch" or else from a "-<os>-<arch>" in its name. An asset
+// named <other asset>.zst is that asset compressed by zstd: listed after every plain asset with
+// encoding "zstd", of <other asset> and its platform, and refused unless it decodes to that asset's bytes.
 package main
 
 import (
@@ -24,6 +26,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/klauspost/compress/zstd"
 
 	"github.com/zeropsio/mate-loader/internal/release"
 	"github.com/zeropsio/mate-loader/internal/version"
@@ -121,6 +125,9 @@ func releaseJSON(args []string, out io.Writer) error {
 		a.Size, a.SHA256 = n, sum
 		r.Assets = append(r.Assets, a)
 	}
+	if err := markPacked(&r, *dir); err != nil {
+		return err
+	}
 	for _, f := range floors {
 		k, v, ok := strings.Cut(f, "=")
 		if !ok || k == "" {
@@ -145,6 +152,50 @@ func releaseJSON(args []string, out io.Writer) error {
 	}
 	_, err = out.Write(append(b, '\n'))
 	return err
+}
+
+// markPacked makes each <name>.zst of another listed asset that asset's packed form, after the plain ones.
+func markPacked(r *release.Release, dir string) error {
+	var plain, packed []release.Asset
+	for _, a := range r.Assets {
+		of, ok := strings.CutSuffix(a.Name, ".zst")
+		i := slices.IndexFunc(r.Assets, func(o release.Asset) bool { return o.Name == of })
+		if !ok || i < 0 {
+			plain = append(plain, a)
+			continue
+		}
+		o := r.Assets[i]
+		n, sum, err := zstdHash(filepath.Join(dir, a.Name))
+		if err != nil {
+			return fmt.Errorf("%s: %w", a.Name, err)
+		}
+		if n != o.Size || sum != o.SHA256 {
+			return fmt.Errorf("%s decodes to %d bytes sha256 %s, not %s", a.Name, n, sum, of)
+		}
+		a.Encoding, a.Of, a.OS, a.Arch = release.EncodingZstd, of, o.OS, o.Arch
+		packed = append(packed, a)
+	}
+	r.Assets = append(plain, packed...)
+	return nil
+}
+
+func zstdHash(p string) (int64, string, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return 0, "", err
+	}
+	defer f.Close()
+	dec, err := zstd.NewReader(f, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxWindow(128<<20))
+	if err != nil {
+		return 0, "", err
+	}
+	defer dec.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, dec)
+	if err != nil {
+		return 0, "", err
+	}
+	return n, hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func hashFile(p string) (int64, string, error) {

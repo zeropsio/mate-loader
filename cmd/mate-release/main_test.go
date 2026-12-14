@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/klauspost/compress/zstd"
+
 	"github.com/zeropsio/mate-loader/internal/release"
 )
 
@@ -43,6 +45,38 @@ func TestReleaseJSONLoaderRelease(t *testing.T) {
 	}
 	if _, err := release.Check(out.Bytes(), release.Expect{Component: release.Loader, Repository: "zeropsio/mate-loader", OS: "linux", Arch: "amd64"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A <name>.zst asset becomes <name>'s packed form, listed after the plain assets whatever the flag
+// order (a loader before 1.4 takes its platform's first match); one that decodes to other bytes is refused.
+func TestReleaseJSONPackedAsset(t *testing.T) {
+	d := t.TempDir()
+	bin := strings.Repeat("zcp binary ", 1000)
+	writeAsset(t, d, "zcp-linux-amd64", bin)
+	enc, _ := zstd.NewWriter(nil)
+	writeAsset(t, d, "zcp-linux-amd64.zst", string(enc.EncodeAll([]byte(bin), nil)))
+	writeAsset(t, d, "other.zst", string(enc.EncodeAll([]byte("x"), nil)))
+	var out bytes.Buffer
+	args := []string{"release-json", "--dir", d, "--repository", "zeropsio/zcp", "--component", "zcp", "--version", "9.6.0",
+		"--asset", "zcp-linux-amd64.zst", "--asset", "zcp-linux-amd64", "--asset", "other.zst@linux/arm64"}
+	if err := run(args, &out); err != nil {
+		t.Fatal(err)
+	}
+	r, err := release.Parse(out.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Assets) != 3 || r.Assets[0].Name != "zcp-linux-amd64" || r.Assets[1].Name != "other.zst" || r.Assets[1].Encoding != "" {
+		t.Fatalf("plain first: %+v", r.Assets)
+	}
+	p := r.Assets[2]
+	if p.Encoding != release.EncodingZstd || p.Of != "zcp-linux-amd64" || p.OS != "linux" || p.Arch != "amd64" || p.Size >= int64(len(bin)) {
+		t.Fatalf("packed %+v", p)
+	}
+	writeAsset(t, d, "zcp-linux-amd64.zst", string(enc.EncodeAll([]byte("not the binary"), nil)))
+	if err := run(args, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "decodes to") {
+		t.Fatalf("a wrong packed asset: %v", err)
 	}
 }
 
