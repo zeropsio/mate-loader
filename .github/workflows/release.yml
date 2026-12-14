@@ -1,8 +1,8 @@
-# Loader release (design C7, C8, C12, revision 6: nothing signed). A tag v<version> builds mate-loader
+# Loader release (nothing signed). A tag v<version> builds mate-loader
 # and mate-boot for linux/amd64, writes release.json (each asset's size and sha256), and publishes a
 # draft release that becomes public only when every asset is uploaded (never --clobber: an existing
-# asset with other bytes fails the run). HQ reads the release from GitHub itself (anonymous intake every
-# 5 min); a detached Mate reads releases/latest/download/release.json. No secret beyond GITHUB_TOKEN.
+# asset with other bytes fails the run). HQ learns of the release by GitHub's webhook, with a read at its start
+# and an hourly floor; a detached Mate reads releases/latest/download/release.json. No secret beyond GITHUB_TOKEN.
 name: release
 on:
   push:
