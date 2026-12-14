@@ -218,7 +218,31 @@ func (r *Runner) Run(ctx context.Context) error {
 	r.stageDev(ctx, offers)
 	r.staged = offers
 	r.apply(ctx, offers)
-	return r.finish(wake)
+	err = r.finish(wake)
+	r.report(ctx)
+	return err
+}
+
+// report tells HQ what this run committed, once it is recorded: discovery's ask went before the switch, so
+// without it HQ would read the old versions until the next run, 10 to 20 minutes on (lead 12-14). One ask,
+// its answer read past: the policy and offers are discovery's, lastAsk stays discovery's (z3 counts a
+// browser's asks from it). A run that committed nothing new sends none.
+func (r *Runner) report(ctx context.Context) {
+	if r.Cfg.OriginErr != nil || r.Cfg.Origin == "" || r.HQ == nil {
+		return
+	}
+	r.mu.Lock()
+	if committedVersions(r.rec) == r.before {
+		r.mu.Unlock()
+		return
+	}
+	body := r.askBody(ctx)
+	r.mu.Unlock()
+	actx, cancel := context.WithTimeout(ctx, r.T.Ask)
+	defer cancel()
+	if _, err := r.HQ.Ask(actx, r.Cfg.Origin, r.Cfg.Key, body); err != nil {
+		r.logf("the report of the commit: %v; the next run reports it", err)
+	}
 }
 
 func (r *Runner) finish(wake uint64) error {

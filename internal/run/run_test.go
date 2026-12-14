@@ -77,6 +77,31 @@ func TestUpdateAuto(t *testing.T) {
 	}
 }
 
+// A run that commits a Mate reports it to HQ after the switch, with the committed version in the body;
+// a run that commits nothing sends no second ask.
+func TestCommitReportedAfterSwitch(t *testing.T) {
+	w := newWorld(t)
+	w.installed("1.0.0", "9.0.0", true)
+	w.hqOffers("auto", map[string]Offer{"mate": w.offer("mate", "1.1.0", nil)})
+	w.runOnce()
+	w.hq.mu.Lock()
+	body, asked := w.hq.body, w.hq.asked
+	w.hq.mu.Unlock()
+	if body.Committed["mate"] != "1.1.0" || body.Serving == nil || *body.Serving != "1.1.0" {
+		t.Fatalf("last ask %+v after %d asks: the commit not reported\n%s", body, asked, w.logText())
+	}
+	if r := w.rec(); !r.LastAsk.Before(body.ObservedAt) {
+		t.Fatalf("lastAsk %v moved by the report (%v)", r.LastAsk, body.ObservedAt)
+	}
+	w.runOnce()
+	w.hq.mu.Lock()
+	again := w.hq.asked - asked
+	w.hq.mu.Unlock()
+	if again != 1 {
+		t.Fatalf("a run committing nothing asked %d times, want discovery's one", again)
+	}
+}
+
 // HQ still offering the loader version good already runs linked it as next again, and the
 // state's available named it; good is the bootstrap's, in loader/boot.json
 func TestLoaderOfferNoNewerThanGoodIsNotStaged(t *testing.T) {
