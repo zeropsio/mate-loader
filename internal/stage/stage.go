@@ -54,6 +54,10 @@ type Store struct {
 	FetchFloor time.Duration
 	// Log reports what a stage chose without failing (a packed download refused and the plain one taken).
 	Log func(format string, a ...any)
+	// Capabilities asks a zcp binary its own list (zcp capabilities --json). A dev zcp has no
+	// release.json to name them, so StageLocal records the staged copy's answer in its manifest,
+	// where a release's list stands (release.json, written by CI from the same command).
+	Capabilities func(zcp string) ([]string, error)
 }
 
 func (s *Store) logf(f string, a ...any) {
@@ -578,6 +582,14 @@ func (s *Store) StageLocal(ctx context.Context, comp, path, named string) (run.S
 		} else if err := copyFile(path, filepath.Join(tmp, BinaryName(comp)), 0o755); err != nil {
 			return run.Staged{}, classed(classify(ctx, err), "dev artifact: %w", err)
 		}
+	}
+	if comp == "zcp" && s.Capabilities != nil {
+		// the staged copy answers, the one whose sha256 the manifest names
+		caps, err := s.Capabilities(filepath.Join(tmp, BinaryName(comp)))
+		if err != nil {
+			return run.Staged{}, classed(run.ClassBad, "dev zcp: capabilities: %v", err)
+		}
+		m.Capabilities = caps
 	}
 	eb, err := json.Marshal(m)
 	if err != nil {

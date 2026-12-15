@@ -191,7 +191,7 @@ func smokeZcp(ctx context.Context, bin, _ string) error {
 }
 
 // zcpCapabilities asks a zcp binary its capabilities; an error when it does not answer within 5 s or
-// its answer is unreadable (the import is then repeated).
+// its answer is unreadable (an import is then repeated, a dev build fails its target).
 func zcpCapabilities(bin string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

@@ -405,6 +405,41 @@ func TestStageLocal(t *testing.T) {
 	}
 }
 
+// a dev zcp's manifest names the capabilities its staged copy reports, so a pinned dev build shows
+// them in state.json as a release does (zcp b1 12-15: none under a pin, the Draft answered 409); a dev
+// zcp that does not answer is not staged.
+func TestStageLocalZcpCapabilities(t *testing.T) {
+	f := newFixture(t)
+	var asked string
+	f.store.Capabilities = func(bin string) ([]string, error) {
+		asked = bin
+		if b, _ := os.ReadFile(bin); string(b) == "mute zcp" {
+			return nil, errors.New("test: no answer")
+		}
+		return []string{"previews", "change-numbers"}, nil
+	}
+	p := filepath.Join(t.TempDir(), "zcp-9.427.0-dev.6")
+	os.WriteFile(p, []byte("dev zcp"), 0o755)
+	if _, err := f.store.StageLocal(context.Background(), "zcp", p, ""); err != nil {
+		t.Fatal(err)
+	}
+	if asked == p || !strings.HasPrefix(asked, f.store.Dir) {
+		t.Fatalf("asked %s, not the staged copy", asked)
+	}
+	got, ok := f.store.Has("zcp", "9.427.0-dev.6")
+	if !ok || strings.Join(got.Manifest.Capabilities, ",") != "previews,change-numbers" {
+		t.Fatalf("Has: %v %+v", ok, got.Manifest)
+	}
+	q := filepath.Join(t.TempDir(), "zcp-9.427.0-dev.7")
+	os.WriteFile(q, []byte("mute zcp"), 0o755)
+	if _, err := f.store.StageLocal(context.Background(), "zcp", q, ""); err == nil {
+		t.Fatal("a dev zcp without capabilities staged")
+	}
+	if _, ok := f.store.Has("zcp", "9.427.0-dev.7"); ok {
+		t.Fatal("a refused dev zcp is on disk")
+	}
+}
+
 // a dev Mate tarball named as its release asset (mate-<v>-linux-amd64.tgz) was staged as
 // version "<v>-linux-amd64" and marked bad-artifact under that name. The version a request names wins, and
 // a name alone drops the asset's platform.

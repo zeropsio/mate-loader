@@ -65,7 +65,7 @@ Schema 1 (`internal/run/state.go`). Readers must ignore fields they do not know.
 | `waiting` | per component what an update waits on |
 | `failed` | per component the newest failed version still not eligible: `version`, `why`, `class`, `at`, `until` (absent for a permanent mark) |
 | `requests` | each request with its receipt: `id`, `kind`, `targets`, `at`, `done`, `outcome`, `resolved`, `result` (`pending`, then `committed`, `failed`, `partial`, `held` or `done`) |
-| `capabilities` | per component the capability list of the committed version's release |
+| `capabilities` | per component the committed version's capability list: a release's from its `release.json`; a dev or imported zcp's from the staged binary's own `zcp capabilities --json` |
 | `pin` | the active pin (`reason`, `until`) or null |
 | `abandoned` | an attempt given up, or null |
 | `enabled` | false after `off` until `on` |
