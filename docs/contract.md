@@ -80,7 +80,8 @@ Written by `mate-boot units` from `internal/units`; enabled: `mate-server.socket
 `mate-server@.service` (a slot; its ExecStart is `mate-loader gate-exec`) and `mate-loader-wake.service`.
 The loader keeps one drop-in, `zcp-work.service.d/restart-delay.conf`: a zcp-work that ends by itself starts
 again after 3 s, then after a growing delay up to 5 min; a zcp the loader installs starts at once. The
-count starts over once zcp-work has stayed up for an hour.
+count starts over once zcp-work has stayed up for an hour. An end with exit code 2 is not restarted by systemd:
+the next loader run starts it again and tells it as one end.
 A new inbox file wakes a run through the path unit. The server's changing environment (the live env
 store) is read when a slot starts (`internal/launchenv`), never written into a unit.
 

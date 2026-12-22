@@ -10,8 +10,12 @@ func TestParseShow(t *testing.T) {
 	if s.Active != "active" || s.MainPID != 1234 || s.Restarts != 7 || s.Since.Unix() != 1797914608 {
 		t.Fatalf("%+v", s)
 	}
-	if s := ParseShow("ActiveState=activating\nMainPID=0\nNRestarts=0\nActiveEnterTimestamp=\n"); !s.Since.IsZero() {
-		t.Fatalf("never active, since %v", s.Since)
+	if s.Waiting || s.Stale {
+		t.Fatalf("%+v", s)
+	}
+	s = ParseShow("ActiveState=activating\nMainPID=0\nNRestarts=0\nActiveEnterTimestamp=\nSubState=auto-restart\nNeedDaemonReload=yes\n")
+	if !s.Since.IsZero() || !s.Waiting || !s.Stale {
+		t.Fatalf("%+v", s)
 	}
 }
 

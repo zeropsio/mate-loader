@@ -91,14 +91,18 @@ RestartSteps=6
 RestartMaxDelaySec=5min
 `
 
-// ensureDelay writes the drop-in when it differs and has systemd read it; the running worker goes on.
+// ensureDelay writes the drop-in when it differs and has systemd read it (also one a run that died before the
+// reload left behind); the running worker goes on.
 func (r *Runner) ensureDelay(ctx context.Context) error {
 	if r.Cfg.UnitDir == "" {
 		return nil
 	}
 	p := filepath.Join(r.Cfg.UnitDir, WorkUnit+".d", "restart-delay.conf")
 	if cur, err := os.ReadFile(p); err == nil && string(cur) == workDelay {
-		return nil
+		if st, _ := r.SD.State(ctx, WorkUnit); !st.Stale {
+			return nil
+		}
+		return r.SD.Reload(ctx)
 	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
@@ -123,18 +127,22 @@ const (
 // readWorkEnds is how often the worker ended by itself since it last stayed up for workSettled, 0 below
 // workEndsShown. A failed unit is one systemd gave up on, told at once.
 func (r *Runner) readWorkEnds(ctx context.Context, st systemd.State) int {
+	ends := st.Restarts
+	if st.Waiting {
+		ends++
+	}
 	switch {
 	case st.Active == "failed":
-		return st.Restarts + 1
+		return ends + 1
 	case st.Active == "active" && !st.Since.IsZero() && r.now().Sub(st.Since) >= workSettled:
 		if st.Restarts > 0 {
 			_ = r.SD.ResetFailed(ctx, WorkUnit)
 		}
 		return 0
-	case st.Restarts < workEndsShown:
+	case ends < workEndsShown:
 		return 0
 	}
-	return st.Restarts
+	return ends
 }
 
 // revertWork points the worker back at the committed zcp.

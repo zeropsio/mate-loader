@@ -421,7 +421,7 @@ func TestAWorkerThatKeepsEndingIsSlowedAndTold(t *testing.T) {
 	told := func() int { w.hq.mu.Lock(); defer w.hq.mu.Unlock(); return w.hq.body.Crashing["zcp-work"] }
 
 	starts := calls("start " + WorkUnit)
-	w.sd.SetState(WorkUnit, systemd.State{Active: "activating", Restarts: 9})
+	w.sd.SetState(WorkUnit, systemd.State{Active: "activating", Restarts: 8, Waiting: true})
 	w.runOnce()
 	if b, _ := os.ReadFile(filepath.Join(w.dir, "units", WorkUnit+".d", "restart-delay.conf")); !strings.Contains(string(b), "RestartMaxDelaySec=5min") {
 		t.Fatalf("drop-in %q", b)
@@ -434,6 +434,12 @@ func TestAWorkerThatKeepsEndingIsSlowedAndTold(t *testing.T) {
 	if told() != 9 || calls("daemon-reload") != 1 {
 		t.Fatalf("told %d, %d reloads", told(), calls("daemon-reload"))
 	}
+	w.sd.SetState(WorkUnit, systemd.State{Active: "active", MainPID: 7, Stale: true})
+	w.runOnce()
+	if calls("daemon-reload") != 2 {
+		t.Fatalf("%d reloads: a drop-in systemd has not read is reloaded", calls("daemon-reload"))
+	}
+	up(9, 10*time.Minute)
 	w.hqOffers("auto", map[string]Offer{"zcp": w.offer("zcp", "9.1.0", nil)})
 	w.runOnce()
 	if told() != 0 || calls("reset-failed "+WorkUnit) != 1 || calls("restart "+WorkUnit) != 1 {

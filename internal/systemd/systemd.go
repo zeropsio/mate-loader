@@ -18,6 +18,8 @@ type State struct {
 	MainPID  int
 	Restarts int       // automatic restarts since the unit was last started by hand or its count was reset
 	Since    time.Time // when it was last active from, zero when it never was
+	Waiting  bool      // it ended and waits out its restart delay: Restarts does not count that end yet
+	Stale    bool      // systemd has not read the unit's files as they are now
 }
 
 // Systemd is what the loader asks of systemd.
@@ -63,7 +65,7 @@ func (r Real) Reload(ctx context.Context) error {
 	return err
 }
 func (r Real) State(ctx context.Context, u string) (State, error) {
-	out, err := r.run(ctx, "show", "--timestamp=unix", "-p", "ActiveState", "-p", "MainPID", "-p", "NRestarts", "-p", "ActiveEnterTimestamp", u)
+	out, err := r.run(ctx, "show", "--timestamp=unix", "-p", "ActiveState", "-p", "MainPID", "-p", "NRestarts", "-p", "ActiveEnterTimestamp", "-p", "SubState", "-p", "NeedDaemonReload", u)
 	if err != nil {
 		return State{}, err
 	}
@@ -85,6 +87,10 @@ func ParseShow(out string) State {
 			s.MainPID, _ = strconv.Atoi(v)
 		case "NRestarts":
 			s.Restarts, _ = strconv.Atoi(v)
+		case "SubState":
+			s.Waiting = v == "auto-restart"
+		case "NeedDaemonReload":
+			s.Stale = v == "yes"
 		case "ActiveEnterTimestamp": // "@<seconds>", empty when it was never active
 			if at, err := strconv.ParseInt(strings.TrimPrefix(v, "@"), 10, 64); err == nil && at > 0 {
 				s.Since = time.Unix(at, 0)
