@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/zeropsio/mate-loader/internal/record"
+	"github.com/zeropsio/mate-loader/internal/systemd"
 )
 
 // The worker runs the binary behind <dir>/zcp-work (its ExecStart), agents the one behind
@@ -48,7 +50,7 @@ func (r *Runner) prepareZcp(ctx context.Context, v record.Version, mate string) 
 	if err := symlink(bin, filepath.Join(r.Cfg.Dir, "zcp-work")); err != nil {
 		return err
 	}
-	if err := r.SD.Restart(ctx, WorkUnit); err != nil {
+	if err := r.restartWork(ctx); err != nil {
 		return &ClassedError{ClassTransient, err}
 	}
 	// Type=notify: active means READY=1 was sent. It must stay active (no restart loop).
@@ -69,6 +71,72 @@ func (r *Runner) prepareZcp(ctx context.Context, v record.Version, mate string) 
 	return &ClassedError{ClassBad, fmt.Errorf("zcp %s: the worker never reported ready", v.Version)}
 }
 
+// restartWork starts the worker on the binary its link names now, whatever delay it waited out: the count
+// the delay grows by starts over.
+func (r *Runner) restartWork(ctx context.Context) error {
+	_ = r.SD.ResetFailed(ctx, WorkUnit)
+	if err := r.SD.Restart(ctx, WorkUnit); err != nil {
+		return err
+	}
+	r.workEnds = 0
+	return nil
+}
+
+// workDelay is the worker's restart delay: from the unit's 3 s it grows to 5 min in six restarts, so a
+// worker that ends at every start does not spin. The loader keeps it as a drop-in beside the unit, since a
+// loader release reaches every container and mate-boot, which writes the unit, does not.
+const workDelay = `# Written by mate-loader. Do not edit: it is rewritten when it differs.
+[Service]
+RestartSteps=6
+RestartMaxDelaySec=5min
+`
+
+// ensureDelay writes the drop-in when it differs and has systemd read it; the running worker goes on.
+func (r *Runner) ensureDelay(ctx context.Context) error {
+	if r.Cfg.UnitDir == "" {
+		return nil
+	}
+	p := filepath.Join(r.Cfg.UnitDir, WorkUnit+".d", "restart-delay.conf")
+	if cur, err := os.ReadFile(p); err == nil && string(cur) == workDelay {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	if err := record.WriteAtomic(p, []byte(workDelay), 0o644); err != nil {
+		return err
+	}
+	if err := r.SD.Reload(ctx); err != nil {
+		_ = os.Remove(p) // the next run writes and reloads again
+		return err
+	}
+	return nil
+}
+
+const (
+	// workSettled is how long the worker stays up before its earlier ends no longer count.
+	workSettled = time.Hour
+	// workEndsShown is the ends by itself from which HQ is told: one or two are a restart, not a worker that keeps ending.
+	workEndsShown = 3
+)
+
+// readWorkEnds is how often the worker ended by itself since it last stayed up for workSettled, 0 below
+// workEndsShown. A failed unit is one systemd gave up on, told at once.
+func (r *Runner) readWorkEnds(ctx context.Context, st systemd.State) int {
+	switch {
+	case st.Active == "failed":
+		return st.Restarts + 1
+	case st.Active == "active" && !st.Since.IsZero() && r.now().Sub(st.Since) >= workSettled:
+		if st.Restarts > 0 {
+			_ = r.SD.ResetFailed(ctx, WorkUnit)
+		}
+		return 0
+	case st.Restarts < workEndsShown:
+		return 0
+	}
+	return st.Restarts
+}
+
 // revertWork points the worker back at the committed zcp.
 func (r *Runner) revertWork(ctx context.Context) {
 	if c, ok := r.rec.Committed["zcp"]; ok {
@@ -76,7 +144,7 @@ func (r *Runner) revertWork(ctx context.Context) {
 			_ = symlink(bin, filepath.Join(r.Cfg.Dir, "zcp-work"))
 		}
 	}
-	_ = r.SD.Restart(ctx, WorkUnit)
+	_ = r.restartWork(ctx)
 	if r.rec.ZcpTrial != nil {
 		r.rec.ZcpTrial = nil
 		_ = r.save()
@@ -109,6 +177,9 @@ func (r *Runner) switchZcp(ctx context.Context, v record.Version) error {
 func (r *Runner) ensureWork(ctx context.Context) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if err := r.ensureDelay(ctx); err != nil {
+		r.logf("the worker's restart delay: %v; the next run writes it", err)
+	}
 	if _, ok := r.rec.Committed["zcp"]; !ok {
 		return
 	}
@@ -122,7 +193,11 @@ func (r *Runner) ensureWork(ctx context.Context) {
 		}
 		return
 	}
-	if st, _ := r.SD.State(ctx, WorkUnit); st.Active != "active" && st.Active != "activating" {
+	st, _ := r.SD.State(ctx, WorkUnit)
+	if r.workEnds = r.readWorkEnds(ctx, st); r.workEnds > 0 {
+		r.logf("%s ended by itself %d times", WorkUnit, r.workEnds)
+	}
+	if st.Active != "active" && st.Active != "activating" {
 		_ = r.SD.Start(ctx, WorkUnit)
 	}
 }

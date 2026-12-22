@@ -112,7 +112,7 @@ func liveEnv() (map[string]string, error) {
 // config resolves where HQ is (section 4): the live env store's origin; absent means production;
 // unreadable means ask nobody (a test HQ's key is never sent to production).
 func config() run.Config {
-	c := run.Config{Dir: dir(), RunDir: runDir(), ZcpLink: getenvOr("MATE_LOADER_ZCP_LINK", "/usr/local/bin/zcp"), OS: "linux", Arch: "amd64"}
+	c := run.Config{Dir: dir(), RunDir: runDir(), ZcpLink: getenvOr("MATE_LOADER_ZCP_LINK", "/usr/local/bin/zcp"), UnitDir: "/etc/systemd/system", OS: "linux", Arch: "amd64"}
 	env, err := liveEnv()
 	if err != nil {
 		c.OriginErr = err

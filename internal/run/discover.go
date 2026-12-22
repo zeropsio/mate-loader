@@ -221,6 +221,9 @@ func (r *Runner) askBody(ctx context.Context) AskBody {
 		comp, ver, _ := strings.Cut(key, "@")
 		b.Failures = append(b.Failures, AskFailed{Component: comp, Version: ver, Class: m.Class, Why: m.Why})
 	}
+	if r.workEnds > 0 {
+		b.Crashing = map[string]int{strings.TrimSuffix(WorkUnit, ".service"): r.workEnds}
+	}
 	return b
 }
 

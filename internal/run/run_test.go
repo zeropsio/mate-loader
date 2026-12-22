@@ -402,6 +402,60 @@ func TestGuardDuringStaging(t *testing.T) {
 	}
 }
 
+// A worker that keeps ending by itself waits longer between its starts (the drop-in, written once) and is
+// told to HQ until it stays up; a zcp the loader installs starts at once with the count set back.
+func TestAWorkerThatKeepsEndingIsSlowedAndTold(t *testing.T) {
+	w := newWorld(t)
+	w.installed("1.0.0", "9.0.0", true)
+	calls := func(c string) (n int) {
+		for _, x := range w.sd.Called() {
+			if x == c {
+				n++
+			}
+		}
+		return n
+	}
+	up := func(restarts int, since time.Duration) {
+		w.sd.SetState(WorkUnit, systemd.State{Active: "active", MainPID: 7, Restarts: restarts, Since: time.Now().Add(-since)})
+	}
+	told := func() int { w.hq.mu.Lock(); defer w.hq.mu.Unlock(); return w.hq.body.Crashing["zcp-work"] }
+
+	starts := calls("start " + WorkUnit)
+	w.sd.SetState(WorkUnit, systemd.State{Active: "activating", Restarts: 9})
+	w.runOnce()
+	if b, _ := os.ReadFile(filepath.Join(w.dir, "units", WorkUnit+".d", "restart-delay.conf")); !strings.Contains(string(b), "RestartMaxDelaySec=5min") {
+		t.Fatalf("drop-in %q", b)
+	}
+	if told() != 9 || calls("start "+WorkUnit) != starts || calls("restart "+WorkUnit) != 0 {
+		t.Fatalf("told %d, calls %v: a waiting worker is told and left to its delay", told(), w.sd.Called())
+	}
+	up(9, 10*time.Minute)
+	w.runOnce()
+	if told() != 9 || calls("daemon-reload") != 1 {
+		t.Fatalf("told %d, %d reloads", told(), calls("daemon-reload"))
+	}
+	w.hqOffers("auto", map[string]Offer{"zcp": w.offer("zcp", "9.1.0", nil)})
+	w.runOnce()
+	if told() != 0 || calls("reset-failed "+WorkUnit) != 1 || calls("restart "+WorkUnit) != 1 {
+		t.Fatalf("told %d after the repair, calls %v", told(), w.sd.Called())
+	}
+	up(2, time.Minute)
+	w.runOnce()
+	if told() != 0 {
+		t.Fatalf("two ends told as %d", told())
+	}
+	up(9, 2*time.Hour)
+	w.runOnce()
+	if told() != 0 || calls("reset-failed "+WorkUnit) != 2 {
+		t.Fatalf("told %d once it stayed up, calls %v", told(), w.sd.Called())
+	}
+	w.sd.SetState(WorkUnit, systemd.State{Active: "failed"})
+	w.runOnce()
+	if told() != 1 || calls("start "+WorkUnit) != starts+1 {
+		t.Fatalf("a failed worker: told %d, calls %v", told(), w.sd.Called())
+	}
+}
+
 func TestZcpAloneAndWorkerFailure(t *testing.T) {
 	w := newWorld(t)
 	w.installed("1.0.0", "9.0.0", true)

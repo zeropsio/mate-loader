@@ -9,20 +9,24 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Unit states the orchestrator reads.
 type State struct {
-	Active  string // active, activating, inactive, failed, deactivating
-	MainPID int
+	Active   string // active, activating, inactive, failed, deactivating
+	MainPID  int
+	Restarts int       // automatic restarts since the unit was last started by hand or its count was reset
+	Since    time.Time // when it was last active from, zero when it never was
 }
 
 // Systemd is what the loader asks of systemd.
 type Systemd interface {
-	Start(ctx context.Context, unit string) error   // --no-block
-	Stop(ctx context.Context, unit string) error    // waits
-	Restart(ctx context.Context, unit string) error // --no-block
-	ResetFailed(ctx context.Context, unit string) error
+	Start(ctx context.Context, unit string) error       // --no-block
+	Stop(ctx context.Context, unit string) error        // waits
+	Restart(ctx context.Context, unit string) error     // --no-block
+	ResetFailed(ctx context.Context, unit string) error // also sets the count of automatic restarts back to none
+	Reload(ctx context.Context) error                   // daemon-reload
 	State(ctx context.Context, unit string) (State, error)
 }
 
@@ -54,15 +58,19 @@ func (r Real) ResetFailed(ctx context.Context, u string) error {
 	_, err := r.run(ctx, "reset-failed", u)
 	return err
 }
+func (r Real) Reload(ctx context.Context) error {
+	_, err := r.run(ctx, "daemon-reload")
+	return err
+}
 func (r Real) State(ctx context.Context, u string) (State, error) {
-	out, err := r.run(ctx, "show", "-p", "ActiveState", "-p", "MainPID", u)
+	out, err := r.run(ctx, "show", "--timestamp=unix", "-p", "ActiveState", "-p", "MainPID", "-p", "NRestarts", "-p", "ActiveEnterTimestamp", u)
 	if err != nil {
 		return State{}, err
 	}
 	return ParseShow(out), nil
 }
 
-// ParseShow reads "systemctl show -p ActiveState -p MainPID" output.
+// ParseShow reads the "systemctl show" output State asks for.
 func ParseShow(out string) State {
 	var s State
 	for _, l := range strings.Split(out, "\n") {
@@ -75,6 +83,12 @@ func ParseShow(out string) State {
 			s.Active = v
 		case "MainPID":
 			s.MainPID, _ = strconv.Atoi(v)
+		case "NRestarts":
+			s.Restarts, _ = strconv.Atoi(v)
+		case "ActiveEnterTimestamp": // "@<seconds>", empty when it was never active
+			if at, err := strconv.ParseInt(strings.TrimPrefix(v, "@"), 10, 64); err == nil && at > 0 {
+				s.Since = time.Unix(at, 0)
+			}
 		}
 	}
 	return s
@@ -149,6 +163,7 @@ func (f *Fake) Stop(_ context.Context, u string) error {
 	return nil
 }
 func (f *Fake) ResetFailed(_ context.Context, u string) error { return f.call("reset-failed " + u) }
+func (f *Fake) Reload(context.Context) error                  { return f.call("daemon-reload") }
 func (f *Fake) State(_ context.Context, u string) (State, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

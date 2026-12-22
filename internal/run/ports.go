@@ -82,6 +82,7 @@ type AskBody struct {
 	Waiting    map[string]string `json:"waiting,omitempty"`
 	Failures   []AskFailed       `json:"failures,omitempty"` // oldest first
 	Receipts   []record.Receipt  `json:"receipts,omitempty"`
+	Crashing   map[string]int    `json:"crashing,omitempty"` // a side job that keeps ending by itself -> how often
 }
 
 // AskFailed is one failure mark reported to HQ.

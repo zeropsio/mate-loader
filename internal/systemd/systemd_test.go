@@ -6,9 +6,12 @@ import (
 )
 
 func TestParseShow(t *testing.T) {
-	s := ParseShow("ActiveState=active\nMainPID=1234\n")
-	if s.Active != "active" || s.MainPID != 1234 {
+	s := ParseShow("ActiveState=active\nMainPID=1234\nNRestarts=7\nActiveEnterTimestamp=@1797914608\n")
+	if s.Active != "active" || s.MainPID != 1234 || s.Restarts != 7 || s.Since.Unix() != 1797914608 {
 		t.Fatalf("%+v", s)
+	}
+	if s := ParseShow("ActiveState=activating\nMainPID=0\nNRestarts=0\nActiveEnterTimestamp=\n"); !s.Since.IsZero() {
+		t.Fatalf("never active, since %v", s.Since)
 	}
 }
 

@@ -78,6 +78,9 @@ A failure class is `bad-artifact` (permanent), `no-space`, `timeout` or `transie
 Written by `mate-boot units` from `internal/units`; enabled: `mate-server.socket`, `mate-loader.timer`,
 `mate-loader-inbox.path`, `mate-loader.service`, `zcp-work.service`. Also `mate-socket-hold.service`,
 `mate-server@.service` (a slot; its ExecStart is `mate-loader gate-exec`) and `mate-loader-wake.service`.
+The loader keeps one drop-in, `zcp-work.service.d/restart-delay.conf`: a zcp-work that ends by itself starts
+again after 3 s, then after a growing delay up to 5 min; a zcp the loader installs starts at once. The
+count starts over once zcp-work has stayed up for an hour.
 A new inbox file wakes a run through the path unit. The server's changing environment (the live env
 store) is read when a slot starts (`internal/launchenv`), never written into a unit.
 
@@ -98,8 +101,9 @@ A staged zcp is smoke-tested with `zcp version` and `zcp selfcheck --mate` befor
 Each component's GitHub release carries `release.json` (`internal/release`, written by
 `mate-release`): each asset's size and sha256, the component, repository, channel and platform, and
 floors. Nothing is signed: every download is checked against it. The loader asks HQ first (project
-key to HQ's origin only, redirects not followed); without a usable answer, or when HQ's catalog has
-not changed for 24 h, it reads the Mate's and zcp's `releases/latest/download/release.json` on GitHub,
+key to HQ's origin only, redirects not followed), telling it what this container runs; `crashing` in that ask
+names a side job that keeps ending by itself and how often it did, which HQ's operator screens show.
+Without a usable answer, or when HQ's catalog has not changed for 24 h, it reads the Mate's and zcp's `releases/latest/download/release.json` on GitHub,
 at most once an hour per Mate with back-off on 403 and 429 (`internal/ghlatest`). A loader release
 comes only through HQ, or with zcp's carried loader version at a birth or crossing. A switch of the Mate and zcp is
 ordered so that every pair passed through meets both floors (`internal/plan`).

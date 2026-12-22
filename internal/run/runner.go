@@ -23,6 +23,7 @@ type Config struct {
 	Dir     string // /var/lib/mate-loader
 	RunDir  string // /run/mate-loader
 	ZcpLink string // /usr/local/bin/zcp
+	UnitDir string // /etc/systemd/system; "" writes no drop-in
 
 	Project, Service string
 	Origin           string // HQ; "" with OriginErr set: ask nobody
@@ -71,6 +72,7 @@ type Runner struct {
 	mu         sync.Mutex
 	rec        *record.Record
 	gate       *gate.Gate
+	workEnds   int // the worker's ends by itself this run found (readWorkEnds)
 	starts     int // failed local starts of the committed Mate in this run (row A3)
 	newer      bool
 	discovered bool              // this run had a usable answer from HQ or read GitHub's releases

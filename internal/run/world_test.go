@@ -83,7 +83,7 @@ func newWorld(t *testing.T) *world {
 
 func (w *world) newRunner() *Runner {
 	return &Runner{
-		Cfg: Config{Dir: w.dir, RunDir: w.run, ZcpLink: filepath.Join(w.dir, "bin", "zcp"), Project: "p1", Service: "s1",
+		Cfg: Config{Dir: w.dir, RunDir: w.run, ZcpLink: filepath.Join(w.dir, "bin", "zcp"), UnitDir: filepath.Join(w.dir, "units"), Project: "p1", Service: "s1",
 			Origin: "https://hq.test", Key: "key", KeyGen: "k1", OS: "linux", Arch: "amd64"},
 		Store: record.Store{Dir: w.dir}, SD: w.sd, Server: server.Client{Base: w.srv.URL, HTTP: &http.Client{Timeout: time.Second}},
 		Stage: w.stage, HQ: w.hq,
