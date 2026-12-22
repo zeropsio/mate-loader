@@ -12,6 +12,9 @@ import (
 	"github.com/zeropsio/mate-loader/internal/stage"
 )
 
+// hostZcp is the newest zcp release, which Zerops keeps on every host (stage.Store.Host).
+const hostZcp = "/opt/zerops/bin/zcp"
+
 // parts wires part B: the stage under versions/, HQ's C6 client, GitHub's latest releases.
 // MATE_LOADER_GITHUB_BASE (MATE_LOADER_ASSET_BASE, its older name), MATE_LOADER_GITHUB_REPOS
 // ("mate=owner/repo,zcp=…,loader=…": a test channel) and MATE_LOADER_ALLOW_HTTP point a test container
@@ -20,7 +23,7 @@ func parts(cfg run.Config) (run.Stager, run.Asker, run.IndexReader) {
 	test := !cfg.Production
 	allowHTTP := test && os.Getenv("MATE_LOADER_ALLOW_HTTP") == "1"
 	st := &stage.Store{Dir: filepath.Join(cfg.Dir, "versions"), AllowHTTP: allowHTTP, Log: func(f string, a ...any) { log.Printf(f, a...) },
-		Capabilities: zcpCapabilities}
+		Capabilities: zcpCapabilities, Host: map[string]string{"zcp": hostZcp}}
 	hq := &hqask.Client{AllowHTTP: allowHTTP}
 	ix := &ghlatest.Reader{Repos: cfg.Repos}
 	if test {

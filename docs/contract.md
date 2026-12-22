@@ -101,7 +101,9 @@ A staged zcp is smoke-tested with `zcp version` and `zcp selfcheck --mate` befor
 
 Each component's GitHub release carries `release.json` (`internal/release`, written by
 `mate-release`): each asset's size and sha256, the component, repository, channel and platform, and
-floors. Nothing is signed: every download is checked against it. The loader asks HQ first (project
+floors. Nothing is signed: every download is checked against it. A zcp comes from the newest one Zerops keeps
+read-only on every host, `/opt/zerops/bin/zcp`, when that is exactly the release wanted: it is copied, never run
+or linked there; any other or no file there means the download, at once. The loader asks HQ first (project
 key to HQ's origin only, redirects not followed), telling it what this container runs; `crashing` in that ask
 names a side job that keeps ending by itself and how often it did, which HQ's operator screens show.
 Without a usable answer, or when HQ's catalog has not changed for 24 h, it reads the Mate's and zcp's `releases/latest/download/release.json` on GitHub,

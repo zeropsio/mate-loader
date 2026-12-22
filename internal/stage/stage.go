@@ -1,7 +1,8 @@
 // Package stage places verified artifacts in the loader's store:
 // versions/<component>/<version>/ holding the payload, manifest.json (the release entry it was
-// checked against), release.json and .verified. Bytes come from a URL list (HQ's bucket first, GitHub second);
-// nothing is believed before its size and sha256 agree with the release's release.json.
+// checked against), release.json and .verified. Bytes come from the host's own copy of the newest release
+// (Store.Host), else from a URL list (HQ's bucket first, GitHub second); nothing is believed before its size
+// and sha256 agree with the release's release.json.
 //
 // Classes (run.Class*): bytes no carrier delivers right are bad-artifact; a
 // full disk is no-space; a deadline is timeout; anything else is transient. A verified download is
@@ -49,6 +50,10 @@ type Store struct {
 	Free func(dir string) (uint64, error)
 	// AllowHTTP accepts http:// URLs (tests only; production carriers are https).
 	AllowHTTP bool
+	// Host is where Zerops keeps a component's newest release on every host, shown read-only in every container (zcp:
+	// /opt/zerops/bin/zcp): its first carrier, checked as the others are. It is replaced under everyone within seconds
+	// of a release, so its bytes are copied and nothing is ever run or linked from it.
+	Host map[string]string
 	// FetchFloor is the least time one carrier gets for one artifact (0: 2 min); the deadline grows
 	// with the size at MinRate (audit F8: the run itself has no deadline).
 	FetchFloor time.Duration
@@ -314,6 +319,29 @@ func (s *Store) fetchOne(ctx context.Context, m release.Manifest, raw, dst strin
 	if resp.ContentLength >= 0 && resp.ContentLength != m.Size {
 		return classed(run.ClassBad, "%s: size %d, manifest %d", where, resp.ContentLength, m.Size)
 	}
+	return s.keep(ctx, m, where, resp.Body, dst)
+}
+
+// fromHost takes m's asset from the host's own copy of the newest release (Store.Host): size and
+// sha256 tell the release wanted from an older and a newer one, and for those or no file the download follows.
+func (s *Store) fromHost(ctx context.Context, m release.Manifest, path, dst string) error {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if fi.Size() != m.Size {
+		return fmt.Errorf("%s: %d bytes, manifest %d", path, fi.Size(), m.Size)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return s.keep(ctx, m, path, f, dst)
+}
+
+// keep writes body to dst when it is m's asset by size and sha256.
+func (s *Store) keep(ctx context.Context, m release.Manifest, where string, body io.Reader, dst string) error {
 	f, err := os.CreateTemp(filepath.Dir(dst), ".part-*")
 	if err != nil {
 		return classed(classify(ctx, err), "%s: %w", where, err)
@@ -321,7 +349,7 @@ func (s *Store) fetchOne(ctx context.Context, m release.Manifest, raw, dst strin
 	tmp := f.Name()
 	defer os.Remove(tmp)
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, m.Size+1))
+	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(body, m.Size+1))
 	if err == nil {
 		err = f.Sync()
 	}

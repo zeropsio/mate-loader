@@ -54,8 +54,8 @@ func ClassOf(err error) string {
 	return ClassTransient
 }
 
-// Stager places verified artifacts. Stage checks the offer's release.json against Expect first, then
-// downloads from each URL in turn, checks size and sha256, extracts, writes release.json, manifest.json
+// Stager places verified artifacts. Stage checks the offer's release.json against Expect first, then takes the
+// host's own copy when that is the release, else downloads from each URL in turn, checks size and sha256, extracts, writes release.json, manifest.json
 // and .verified, and renames into place; an already verified artifact returns at once.
 type Stager interface {
 	Stage(ctx context.Context, comp string, offer Offer, want release.Expect) (Staged, error)

@@ -21,10 +21,25 @@ import (
 // more is refused rather than allocated.
 const maxWindow = 128 << 20
 
-// fetch puts m's asset at dl, checked by size and sha256: from its packed form when the release lists
-// one (a fifth of a zcp binary), decoded and checked against m; else, or when no carrier delivers the
-// packed form right, the plain asset from urls.
+// fetch puts m's asset at dl, checked by size and sha256: from the host's own copy (Store.Host) when that is
+// the release wanted; else from its packed form when the release lists one (a fifth of a zcp binary), decoded
+// and checked against m; else, or when no carrier delivers the packed form right, the plain asset from urls.
 func (s *Store) fetch(ctx context.Context, m release.Manifest, offer run.Offer, urls []string, dl string) error {
+	if path := s.Host[m.Component]; path != "" {
+		err := s.fromHost(ctx, m, path, dl)
+		if err == nil {
+			s.logf("%s %s: %s taken from the host's %s", m.Component, m.Version, m.Asset, path)
+			return nil
+		}
+		var ce *run.ClassedError
+		if errors.As(err, &ce) {
+			if ce.Class == run.ClassNoSpace {
+				return err
+			}
+			err = ce.Err // whatever the host holds is no verdict on the release: only the download gives a class
+		}
+		s.logf("%s %s: not the host's, a download instead: %v", m.Component, m.Version, err)
+	}
 	if p := m.Packed; p != nil && p.Encoding == release.EncodingZstd {
 		purls := packedURLs(offer, m, urls)
 		if len(purls) > 0 {
@@ -34,7 +49,7 @@ func (s *Store) fetch(ctx context.Context, m release.Manifest, offer run.Offer, 
 				return nil
 			}
 			var ce *run.ClassedError
-			if errors.As(err, &ce) && ce.Class == run.ClassNoSpace || ctx.Err() != nil {
+			if errors.As(err, &ce) && ce.Class == run.ClassNoSpace {
 				return err
 			}
 			s.logf("%s %s: packed %s not taken, the plain asset instead: %v", m.Component, m.Version, p.Asset, err)
