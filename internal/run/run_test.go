@@ -416,12 +416,12 @@ func TestAWorkerThatKeepsEndingIsSlowedAndTold(t *testing.T) {
 		return n
 	}
 	up := func(restarts int, since time.Duration) {
-		w.sd.SetState(WorkUnit, systemd.State{Active: "active", MainPID: 7, Restarts: restarts, Since: time.Now().Add(-since)})
+		w.sd.SetState(WorkUnit, systemd.State{Steps: 6, Active: "active", MainPID: 7, Restarts: restarts, Since: time.Now().Add(-since)})
 	}
 	told := func() int { w.hq.mu.Lock(); defer w.hq.mu.Unlock(); return w.hq.body.Crashing["zcp-work"] }
 
 	starts := calls("start " + WorkUnit)
-	w.sd.SetState(WorkUnit, systemd.State{Active: "activating", Restarts: 8, Waiting: true})
+	w.sd.SetState(WorkUnit, systemd.State{Steps: 6, Active: "activating", Restarts: 8, Waiting: true})
 	w.runOnce()
 	if b, _ := os.ReadFile(filepath.Join(w.dir, "units", WorkUnit+".d", "restart-delay.conf")); !strings.Contains(string(b), "RestartMaxDelaySec=5min") {
 		t.Fatalf("drop-in %q", b)
@@ -434,9 +434,11 @@ func TestAWorkerThatKeepsEndingIsSlowedAndTold(t *testing.T) {
 	if told() != 9 || calls("daemon-reload") != 1 {
 		t.Fatalf("told %d, %d reloads", told(), calls("daemon-reload"))
 	}
-	w.sd.SetState(WorkUnit, systemd.State{Active: "active", MainPID: 7, Stale: true})
+	w.sd.SetState(WorkUnit, systemd.State{Steps: 6, Active: "active", MainPID: 7, Stale: true})
 	w.runOnce()
-	if calls("daemon-reload") != 2 {
+	w.sd.SetState(WorkUnit, systemd.State{Active: "active", MainPID: 7})
+	w.runOnce()
+	if calls("daemon-reload") != 3 {
 		t.Fatalf("%d reloads: a drop-in systemd has not read is reloaded", calls("daemon-reload"))
 	}
 	up(9, 10*time.Minute)
@@ -455,7 +457,7 @@ func TestAWorkerThatKeepsEndingIsSlowedAndTold(t *testing.T) {
 	if told() != 0 || calls("reset-failed "+WorkUnit) != 2 {
 		t.Fatalf("told %d once it stayed up, calls %v", told(), w.sd.Called())
 	}
-	w.sd.SetState(WorkUnit, systemd.State{Active: "failed"})
+	w.sd.SetState(WorkUnit, systemd.State{Steps: 6, Active: "failed"})
 	w.runOnce()
 	if told() != 1 || calls("start "+WorkUnit) != starts+1 {
 		t.Fatalf("a failed worker: told %d, calls %v", told(), w.sd.Called())

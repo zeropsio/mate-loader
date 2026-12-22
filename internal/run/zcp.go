@@ -99,7 +99,7 @@ func (r *Runner) ensureDelay(ctx context.Context) error {
 	}
 	p := filepath.Join(r.Cfg.UnitDir, WorkUnit+".d", "restart-delay.conf")
 	if cur, err := os.ReadFile(p); err == nil && string(cur) == workDelay {
-		if st, _ := r.SD.State(ctx, WorkUnit); !st.Stale {
+		if st, _ := r.SD.State(ctx, WorkUnit); !st.Stale && st.Steps > 0 {
 			return nil
 		}
 		return r.SD.Reload(ctx)
