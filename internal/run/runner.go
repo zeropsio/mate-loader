@@ -20,10 +20,11 @@ import (
 
 // Config is what cmd/mate-loader resolves before a run.
 type Config struct {
-	Dir     string // /var/lib/mate-loader
-	RunDir  string // /run/mate-loader
-	ZcpLink string // /usr/local/bin/zcp
-	UnitDir string // /etc/systemd/system; "" writes no drop-in
+	Dir      string // /var/lib/mate-loader
+	RunDir   string // /run/mate-loader
+	ZcpLink  string // /usr/local/bin/zcp
+	UnitDir  string // /etc/systemd/system; "" writes no drop-in
+	ShellEnv string // /etc/zsh/zshenv; "" sets no score for commands
 
 	Project, Service string
 	Origin           string // HQ; "" with OriginErr set: ask nobody
@@ -167,6 +168,12 @@ func (r *Runner) Run(ctx context.Context) error {
 		r.refuseStale()
 	}
 	r.before = committedVersions(r.rec)
+	if err := r.ensureDropIns(ctx); err != nil {
+		r.logf("drop-ins: %v; the next run writes them", err)
+	}
+	if err := r.ensureCommandScore(); err != nil {
+		r.logf("the commands' memory score: %v; the next run writes it", err)
+	}
 	if hold := r.holdLocal(); hold != "" {
 		if err := r.stopSlots(ctx); err != nil {
 			r.logf("hold-local: %s; not held: %v", hold, err)
@@ -220,6 +227,9 @@ func (r *Runner) Run(ctx context.Context) error {
 	r.stageDev(ctx, offers)
 	r.staged = offers
 	r.apply(ctx, offers)
+	if !r.legacyHeld {
+		r.startAgain(ctx)
+	}
 	err = r.finish(wake)
 	r.report(ctx)
 	return err

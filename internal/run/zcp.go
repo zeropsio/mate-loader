@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"time"
 
@@ -82,41 +81,6 @@ func (r *Runner) restartWork(ctx context.Context) error {
 	return nil
 }
 
-// workDelay is the worker's restart delay: from the unit's 3 s it grows to 5 min in six restarts, so a
-// worker that ends at every start does not spin. The loader keeps it as a drop-in beside the unit, since a
-// loader release reaches every container and mate-boot, which writes the unit, does not.
-const workDelay = `# Written by mate-loader. Do not edit: it is rewritten when it differs.
-[Service]
-RestartSteps=6
-RestartMaxDelaySec=5min
-`
-
-// ensureDelay writes the drop-in when it differs and has systemd read it (also one a run that died before the
-// reload left behind); the running worker goes on.
-func (r *Runner) ensureDelay(ctx context.Context) error {
-	if r.Cfg.UnitDir == "" {
-		return nil
-	}
-	p := filepath.Join(r.Cfg.UnitDir, WorkUnit+".d", "restart-delay.conf")
-	if cur, err := os.ReadFile(p); err == nil && string(cur) == workDelay {
-		if st, _ := r.SD.State(ctx, WorkUnit); !st.Stale && st.Steps > 0 {
-			return nil
-		}
-		return r.SD.Reload(ctx)
-	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		return err
-	}
-	if err := record.WriteAtomic(p, []byte(workDelay), 0o644); err != nil {
-		return err
-	}
-	if err := r.SD.Reload(ctx); err != nil {
-		_ = os.Remove(p) // the next run writes and reloads again
-		return err
-	}
-	return nil
-}
-
 const (
 	// workSettled is how long the worker stays up before its earlier ends no longer count.
 	workSettled = time.Hour
@@ -185,9 +149,6 @@ func (r *Runner) switchZcp(ctx context.Context, v record.Version) error {
 func (r *Runner) ensureWork(ctx context.Context) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if err := r.ensureDelay(ctx); err != nil {
-		r.logf("the worker's restart delay: %v; the next run writes it", err)
-	}
 	if _, ok := r.rec.Committed["zcp"]; !ok {
 		return
 	}

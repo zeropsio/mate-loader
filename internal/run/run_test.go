@@ -464,6 +464,93 @@ func TestAWorkerThatKeepsEndingIsSlowedAndTold(t *testing.T) {
 	}
 }
 
+// One agent command that is killed for memory must not stop the server: the setting reaches a server that is
+// already running, before the run starts any slot, and again when systemd has not read it.
+func TestACommandKilledForMemoryLeavesTheServer(t *testing.T) {
+	w := newWorld(t)
+	w.installed("1.0.0", "9.0.0", true)
+	w.sd.SetState(WorkUnit, systemd.State{Steps: 6, Active: "active", MainPID: 7})
+	w.runOnce()
+	calls := w.sd.Called()
+	if b, _ := os.ReadFile(filepath.Join(w.dir, "units", "mate-server@.service.d", "out-of-memory.conf")); !strings.Contains(string(b), "[Service]\nOOMPolicy=continue\nWatchdogSec=180\n") {
+		t.Fatalf("drop-in %q", b)
+	}
+	reload, start := slices.Index(calls, "daemon-reload"), slices.IndexFunc(calls, func(c string) bool { return strings.HasPrefix(c, "start mate-server@") })
+	if reload < 0 || start < 0 || reload > start {
+		t.Fatalf("calls %v: systemd reads the drop-in before a slot starts", calls)
+	}
+	reloads := func() (n int) {
+		for _, c := range w.sd.Called() {
+			if c == "daemon-reload" {
+				n++
+			}
+		}
+		return n
+	}
+	w.sd.SetState(WorkUnit, systemd.State{Steps: 6, Active: "active", MainPID: 7})
+	w.runOnce()
+	if reloads() != 1 {
+		t.Fatalf("%d reloads: a drop-in systemd holds is not reloaded", reloads())
+	}
+	slot := SlotUnit(w.serving().slot)
+	st, _ := w.sd.State(context.Background(), slot)
+	st.OOMPolicy = "stop"
+	w.sd.SetState(slot, st)
+	w.runOnce()
+	if reloads() != 2 {
+		t.Fatalf("%d reloads: a drop-in systemd has not read is reloaded", reloads())
+	}
+}
+
+// A command's shell gets a score that the kernel prefers over the server, once, and the rest of the file stays.
+func TestCommandsGiveMemoryBackBeforeTheServer(t *testing.T) {
+	w := newWorld(t)
+	w.installed("1.0.0", "9.0.0", true)
+	p := filepath.Join(w.dir, "zshenv")
+	w.runner.Cfg.ShellEnv = p
+	if err := w.runner.ensureCommandScore(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(p); err == nil {
+		t.Fatal("a container without zsh got its file")
+	}
+	for _, before := range []string{"export A=1", "export A=1\n" + scoreBegin + "an older line\n" + scoreEnd} {
+		if err := os.WriteFile(p, []byte(before), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if err := w.runner.ensureCommandScore(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if b, _ := os.ReadFile(p); string(b) != "export A=1\n"+commandScore {
+			t.Fatalf("%q", b)
+		}
+	}
+}
+
+// A start that fails once, as when memory ran out, is tried again in the same run.
+func TestAFailedStartIsTriedAgainInTheRun(t *testing.T) {
+	w := newWorld(t)
+	w.installed("1.0.0", "9.0.0", false)
+	w.hqOffers("auto", nil)
+	w.noPrepare["1.0.0"] = true
+	w.sd.OnStart = func(unit string) {
+		w.onStart(unit)
+		if unit != WorkUnit {
+			w.noPrepare["1.0.0"] = false
+		}
+	}
+	w.runner = w.newRunner()
+	w.runner.T.Guard = 400 * time.Millisecond // discovery ends first, so the guard does not start it
+	if err := w.runner.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if w.serving() == nil {
+		t.Fatal("nothing serves until the next run")
+	}
+}
+
 func TestZcpAloneAndWorkerFailure(t *testing.T) {
 	w := newWorld(t)
 	w.installed("1.0.0", "9.0.0", true)

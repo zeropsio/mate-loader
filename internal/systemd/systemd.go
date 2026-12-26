@@ -21,6 +21,8 @@ type State struct {
 	Waiting  bool      // it ended and waits out its restart delay: Restarts does not count that end yet
 	Stale    bool      // systemd has not read the unit's files as they are now (it does not see a drop-in directory new since its last reload)
 	Steps    int       // RestartSteps as systemd holds it, 0 when no restart delay grows
+
+	OOMPolicy string // as systemd holds it: "stop" ends the unit when one of its processes is killed for memory
 }
 
 // Systemd is what the loader asks of systemd.
@@ -66,7 +68,7 @@ func (r Real) Reload(ctx context.Context) error {
 	return err
 }
 func (r Real) State(ctx context.Context, u string) (State, error) {
-	out, err := r.run(ctx, "show", "--timestamp=unix", "-p", "ActiveState", "-p", "MainPID", "-p", "NRestarts", "-p", "ActiveEnterTimestamp", "-p", "SubState", "-p", "NeedDaemonReload", "-p", "RestartSteps", u)
+	out, err := r.run(ctx, "show", "--timestamp=unix", "-p", "ActiveState", "-p", "MainPID", "-p", "NRestarts", "-p", "ActiveEnterTimestamp", "-p", "SubState", "-p", "NeedDaemonReload", "-p", "RestartSteps", "-p", "OOMPolicy", u)
 	if err != nil {
 		return State{}, err
 	}
@@ -92,6 +94,8 @@ func ParseShow(out string) State {
 			s.Waiting = v == "auto-restart"
 		case "RestartSteps":
 			s.Steps, _ = strconv.Atoi(v)
+		case "OOMPolicy":
+			s.OOMPolicy = v
 		case "NeedDaemonReload":
 			s.Stale = v == "yes"
 		case "ActiveEnterTimestamp": // "@<seconds>", empty when it was never active

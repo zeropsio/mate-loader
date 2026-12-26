@@ -78,7 +78,15 @@ A failure class is `bad-artifact` (permanent), `no-space`, `timeout` or `transie
 Written by `mate-boot units` from `internal/units`; enabled: `mate-server.socket`, `mate-loader.timer`,
 `mate-loader-inbox.path`, `mate-loader.service`, `zcp-work.service`. Also `mate-socket-hold.service`,
 `mate-server@.service` (a slot; its ExecStart is `mate-loader gate-exec`) and `mate-loader-wake.service`.
-The loader keeps one drop-in, `zcp-work.service.d/restart-delay.conf`: a zcp-work that ends by itself starts
+The loader keeps two drop-ins, because a loader release reaches every container and a new `mate-boot` does not. They
+apply to a running unit without a restart.
+`mate-server@.service.d/out-of-memory.conf`: the agents and their commands run in the server's unit, so a command that
+is killed for memory fails alone. The server and the other turns go on, and the agent reads the command's exit.
+Its watchdog is 180 s, from the server's next start, because a lack of memory can hold the whole container still for a minute.
+The loader also keeps a marked block in `/etc/zsh/zshenv`: every shell sets its `oom_score_adj` to 600, and what it
+runs inherits that. The agents run their commands in zsh, and the server and the agents start without a shell, so
+the kernel takes a command before the server or another turn.
+`zcp-work.service.d/restart-delay.conf`: a zcp-work that ends by itself starts
 again after 3 s, then after a growing delay up to 5 min; a zcp the loader installs starts at once. The
 count starts over once zcp-work has stayed up for an hour. An end with exit code 2 is not restarted by systemd:
 the next loader run starts it again and tells it as one end.

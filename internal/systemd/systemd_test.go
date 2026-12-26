@@ -13,8 +13,8 @@ func TestParseShow(t *testing.T) {
 	if s.Waiting || s.Stale {
 		t.Fatalf("%+v", s)
 	}
-	s = ParseShow("ActiveState=activating\nMainPID=0\nNRestarts=0\nActiveEnterTimestamp=\nSubState=auto-restart\nNeedDaemonReload=yes\nRestartSteps=6\n")
-	if !s.Since.IsZero() || !s.Waiting || !s.Stale || s.Steps != 6 {
+	s = ParseShow("ActiveState=activating\nMainPID=0\nNRestarts=0\nActiveEnterTimestamp=\nSubState=auto-restart\nNeedDaemonReload=yes\nRestartSteps=6\nOOMPolicy=stop\n")
+	if !s.Since.IsZero() || !s.Waiting || !s.Stale || s.Steps != 6 || s.OOMPolicy != "stop" {
 		t.Fatalf("%+v", s)
 	}
 }
