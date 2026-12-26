@@ -226,10 +226,10 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 	r.stageDev(ctx, offers)
 	r.staged = offers
-	r.apply(ctx, offers)
 	if !r.legacyHeld {
-		r.startAgain(ctx)
+		r.startAgain(ctx) // before apply, which settles a restart request by what serves
 	}
+	r.apply(ctx, offers)
 	err = r.finish(wake)
 	r.report(ctx)
 	return err

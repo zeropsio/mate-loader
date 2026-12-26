@@ -46,7 +46,7 @@ func (r *Runner) localFirst(ctx context.Context) {
 	r.coldLocked(ctx, "local first")
 }
 
-// startAgain uses the tries that are left when a start failed and nothing serves at the run's end. The guard
+// startAgain uses the tries that are left when a start failed and nothing serves after discovery. The guard
 // tries only while a run discovers, which can take less than its tick, and the next run is 10 to 20 minutes away.
 func (r *Runner) startAgain(ctx context.Context) {
 	for n := r.starts; n > 0 && n < 3; n++ {

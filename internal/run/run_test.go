@@ -551,6 +551,33 @@ func TestAFailedStartIsTriedAgainInTheRun(t *testing.T) {
 	}
 }
 
+// A restart asked for while nothing serves is answered by the last try, not by a failed one before it.
+func TestARestartIsAnsweredAfterTheLastTry(t *testing.T) {
+	w := newWorld(t)
+	w.installed("1.0.0", "9.0.0", false)
+	w.hqOffers("auto", nil)
+	w.request("r1", "restart", nil, nil)
+	w.noPrepare["1.0.0"] = true
+	starts := 0
+	w.sd.OnStart = func(unit string) {
+		if unit != WorkUnit {
+			if starts++; starts == 3 {
+				w.noPrepare["1.0.0"] = false
+			}
+		}
+		w.onStart(unit)
+	}
+	w.runner = w.newRunner()
+	w.runner.T.Guard = 400 * time.Millisecond
+	if err := w.runner.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	s := w.state()
+	if w.serving() == nil || len(s.Requests) != 1 || s.Requests[0].Outcome["mate"].State != "committed" {
+		t.Fatalf("starts %d, receipts %+v", starts, s.Requests)
+	}
+}
+
 func TestZcpAloneAndWorkerFailure(t *testing.T) {
 	w := newWorld(t)
 	w.installed("1.0.0", "9.0.0", true)
