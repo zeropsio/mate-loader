@@ -587,3 +587,54 @@ func TestTransientSmokeNotBad(t *testing.T) {
 		})
 	}
 }
+
+// an exit whose answer never arrived (the line broke) is no refusal by itself: a Mate that ends its
+// process before its answer left is gone, and the switch goes on to the new version.
+func TestExitWithoutAnswerFromAMateThatIsGoneSwitches(t *testing.T) {
+	w := newWorld(t)
+	w.installed("1.0.0", "9.0.0", true)
+	w.cutExit = "gone"
+	w.hqOffers("auto", map[string]Offer{"mate": w.offer("mate", "1.1.0", nil)})
+	w.runOnce()
+	if s := w.serving(); s == nil || s.version != "1.1.0" || w.rec().Phase != record.Idle {
+		t.Fatalf("after a cut exit from a Mate that went: serving %+v phase %s\n%s", s, w.rec().Phase, w.logText())
+	}
+}
+
+// a broken line from an old server that still serves, its exit not latched, is a refusal as today:
+// the candidate is abandoned and the old server serves on.
+func TestExitWithoutAnswerFromAMateThatServesOnIsRefused(t *testing.T) {
+	w := newWorld(t)
+	w.installed("1.0.0", "9.0.0", true)
+	old := w.serving()
+	w.cutExit = "stays"
+	w.hqOffers("auto", map[string]Offer{"mate": w.offer("mate", "1.1.0", nil)})
+	w.runOnce()
+	if s := w.serving(); s != old || w.rec().Phase != record.Idle {
+		t.Fatalf("after a cut exit from a Mate that serves on: serving %+v phase %s\n%s", s, w.rec().Phase, w.logText())
+	}
+	if !strings.Contains(w.state().Waiting["mate"], "serves on") {
+		t.Fatalf("the refusal does not say the old server serves on: %q", w.state().Waiting["mate"])
+	}
+}
+
+// a broken line, an old process that does not end and nothing that answers: the wait is bounded by
+// the old server's exit time, it is a refusal, and it says what was seen.
+func TestExitWithoutAnswerAndNoWordIsBoundedAndSaysWhatItSaw(t *testing.T) {
+	w := newWorld(t)
+	w.installed("1.0.0", "9.0.0", true)
+	old := w.serving()
+	w.cutExit = "silent"
+	w.hqOffers("auto", map[string]Offer{"mate": w.offer("mate", "1.1.0", nil)})
+	began := time.Now()
+	w.runOnce()
+	if took := time.Since(began); took > 10*time.Second {
+		t.Fatalf("the run took %s", took)
+	}
+	if s := w.serving(); s != old {
+		t.Fatalf("serving %+v, want the old server\n%s", s, w.logText())
+	}
+	if !strings.Contains(w.state().Waiting["mate"], "still ran") {
+		t.Fatalf("the refusal does not say what it saw: %q", w.state().Waiting["mate"])
+	}
+}

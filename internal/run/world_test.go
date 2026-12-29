@@ -43,13 +43,17 @@ type world struct {
 	workFail     map[string]bool
 	busy         bool
 	refuseExit   bool
-	hangExit     bool   // the old server answers its exit but its process stays
-	smokeErr     error  // what zcp's private smoke answers
-	legacy       string // today's server on the port: "idle", "busy", "" none
-	commits      []string
-	abandons     []string
-	failCommit   map[string]bool  // version: a candidate's commit answers 500 (a committed one is open at go)
-	drains       []map[string]any // the drain bodies the serving Mate was sent
+	hangExit     bool // the old server answers its exit but its process stays
+	// cutExit: the old server's answer to its exit never arrives, the line broken: "gone" it latched
+	// the exit and its process ends (a Mate that ends before its answer left), "stays" it serves on
+	// without latching, "silent" its process stays and nothing on the port answers any more.
+	cutExit    string
+	smokeErr   error  // what zcp's private smoke answers
+	legacy     string // today's server on the port: "idle", "busy", "" none
+	commits    []string
+	abandons   []string
+	failCommit map[string]bool  // version: a candidate's commit answers 500 (a committed one is open at go)
+	drains     []map[string]any // the drain bodies the serving Mate was sent
 
 	stage  *fakeStage
 	hq     *fakeHQ
@@ -180,7 +184,25 @@ func (w *world) onStart(unit string) {
 	}
 }
 
+// cut breaks the line under an answer not yet written: the asker reads a reset, no status.
+func cut(rw http.ResponseWriter) {
+	if hj, ok := rw.(http.Hijacker); ok {
+		if conn, _, err := hj.Hijack(); err == nil {
+			conn.Close()
+		}
+	}
+}
+
 func (w *world) serve(rw http.ResponseWriter, r *http.Request) {
+	if w.cutExit == "silent" && r.URL.Path == "/api/mate/update/readiness" {
+		w.mu.Lock()
+		p := w.cur
+		w.mu.Unlock()
+		if p != nil && p.exit == "" && p.kind != gate.Candidate {
+			cut(rw)
+			return
+		}
+	}
 	var body map[string]any
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	w.mu.Lock()
@@ -246,6 +268,14 @@ func (w *world) serve(rw http.ResponseWriter, r *http.Request) {
 	case "/api/mate/update/cancel":
 		reply(200, map[string]any{"reopened": true})
 	case "/api/mate/update/exit":
+		if w.cutExit != "" {
+			if w.cutExit == "gone" {
+				p.exit = fmt.Sprint(body["attempt"])
+				go func() { time.Sleep(20 * time.Millisecond); w.end(p, "inactive") }()
+			}
+			cut(rw)
+			return
+		}
 		if w.refuseExit || body["bootId"] != p.boot {
 			reply(409, map[string]any{"why": "boot"})
 			return

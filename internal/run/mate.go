@@ -10,6 +10,7 @@ import (
 
 	"github.com/zeropsio/mate-loader/internal/gate"
 	"github.com/zeropsio/mate-loader/internal/record"
+	"github.com/zeropsio/mate-loader/internal/server"
 )
 
 // AttemptID is the opaque id the gate and the server carry: <seq>.<bootid8>.<slot>.
@@ -405,10 +406,12 @@ func (r *Runner) handover(ctx context.Context, pair map[string]record.Version, k
 		return "", err
 	}
 	if err := r.Server.Exit(ctx, a.OldBootID, id); err != nil {
-		conn.Close()
-		cancelDrain()
-		r.abandonLocked(ctx, a, "", "")
-		return "the serving Mate refused the exit: " + err.Error(), nil
+		if refused := r.exitRefused(ctx, err, a, id); refused != "" {
+			conn.Close()
+			cancelDrain()
+			r.abandonLocked(ctx, a, "", "")
+			return "the serving Mate refused the exit: " + refused, nil
+		}
 	}
 	if !r.waitPid(a.OldPID, r.T.OldExit) {
 		r.logf("the old server's pid %d still runs after %s; stopping its unit", a.OldPID, r.T.OldExit)
@@ -489,6 +492,40 @@ func (r *Runner) oldGone(ctx context.Context, slot string, pid int) error {
 		errs = append(errs, fmt.Errorf("%s is %s", SlotUnit(slot), st.Active))
 	}
 	return errors.Join(errs...)
+}
+
+// exitRefused reads an exit that failed: a status is the old server's refusal. No status (the line
+// broke) is none by itself: a server that ends its process as it answers can cut its own answer.
+// It is taken where the old server's process ends within OldExit or the old boot says it latched
+// this attempt's exit; refused where the old boot answers serving without it, or where neither
+// happens within OldExit, said with what was seen. "" is taken: the switch goes on as after a 200.
+func (r *Runner) exitRefused(ctx context.Context, err error, a *record.Attempt, id string) string {
+	var answered *server.Error
+	if errors.As(err, &answered) {
+		return err.Error()
+	}
+	end := time.Now().Add(r.T.OldExit)
+	for {
+		// Only a known pid seen gone counts: with none, the old boot's own word decides.
+		if a.OldPID > 0 && r.PidAlive != nil && !r.PidAlive(a.OldPID) {
+			r.logf("the exit got no answer (%v); the old server's pid %d is gone: going on", err, a.OldPID)
+			return ""
+		}
+		rctx, cancel := context.WithTimeout(ctx, min(r.T.Ask, time.Until(end)+20*time.Millisecond))
+		rd, rerr := r.Server.Readiness(rctx)
+		cancel()
+		if rerr == nil && rd.BootID == a.OldBootID {
+			if rd.Exit != nil && rd.Exit.Attempt == id {
+				r.logf("the exit got no answer (%v); the old server says it exits for %s: going on", err, id)
+				return ""
+			}
+			return fmt.Sprintf("%v; the old server serves on without exiting", err)
+		}
+		if !time.Now().Before(end) {
+			return fmt.Sprintf("%v; no word from the old server since, and its pid %d still ran after %s", err, a.OldPID, r.T.OldExit)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 func (r *Runner) waitPid(pid int, d time.Duration) bool {
