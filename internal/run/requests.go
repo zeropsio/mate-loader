@@ -471,7 +471,7 @@ func (r *Runner) refuseStale() {
 
 // settleRequests writes update outcomes per target after the switches from each request's decision:
 // committed once the decided version is committed, failed with a mark or when it was not reached,
-// waiting otherwise. due is unused by the decision; kept for the call site.
+// waiting otherwise. An ended target leaves the request, its outcome stays in the receipt. due is unused by the decision; kept for the call site.
 func (r *Runner) settleRequests(due map[string]string) {
 	now := r.now()
 	for _, q := range append([]record.Request(nil), r.rec.Requests...) {
@@ -524,6 +524,11 @@ func (r *Runner) settleRequests(due map[string]string) {
 				o.State, o.Why = "committed", "nothing newer is offered"
 			}
 			rc.Outcomes[comp] = o
+			if o.State != "waiting" {
+				// a component ends once: while another still waits, a later release or a dev build installed
+				// since is not this request's to touch
+				delete(q.Targets, comp)
+			}
 		}
 		if done {
 			rc.Done = true

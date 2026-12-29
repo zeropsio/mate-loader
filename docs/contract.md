@@ -36,7 +36,8 @@ holds it.
 - Kinds:
   - `update`: install the targets. A named version is installed exactly or the request fails.
     `""` is the newest offered when the update starts: a release while it waits (a busy Mate) moves
-    it to that one, and it fails for a version withdrawn only when no other is offered.
+    it to that one, and it fails for a version withdrawn only when no other is offered. Each component
+    ends once, on its own: one with nothing newer, or installed while another waits, is done.
   - `dev`: install a dev build: `"artifacts": {"<component>": {"path": "...", "version": "..."}}`.
     Refused against production or an unreadable environment, without an active pin, or naming no
     artifact. A Mate artifact must be a `.tgz` or `.tar.gz` (extracted); any other file is a binary. The file must stay until the receipt is done.

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sync"
@@ -268,8 +269,14 @@ func (r *Runner) finish(wake uint64) error {
 	}
 	r.settleReleased()
 	err := r.save()
-	if err == nil && r.rec.Phase == record.Idle && committedVersions(r.rec) != r.before {
-		if perr := r.Stage.Prune(r.keep()); perr != nil {
+	if err == nil && r.rec.Phase == record.Idle {
+		keep := r.keep()
+		if committedVersions(r.rec) == r.before {
+			// nothing committed: only what a version staged by this run took the place of goes, so releases
+			// during a long wait do not fill the disk; the loader's own stay, loader/next may name one
+			maps.DeleteFunc(keep, func(c string, _ []string) bool { return c == "loader" || r.staged[c].Dir == "" })
+		}
+		if perr := r.Stage.Prune(keep); perr != nil {
 			r.logf("prune: %v", perr)
 		}
 	}

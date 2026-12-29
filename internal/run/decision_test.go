@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -75,6 +76,48 @@ func TestWaitingUpdateTakesTheNewest(t *testing.T) {
 	w.runOnce()
 	if rc := receipt(w, "u1"); rc.Result != "committed" || rc.Outcome["mate"].Version != "1.2.0" || w.serving().version != "1.2.0" {
 		t.Fatalf("receipt %+v serving %+v\n%s", rc, w.serving(), w.logText())
+	}
+}
+
+// a component that ended while another waits is done: neither a later release nor a dev build pushed
+// since is the request's to touch.
+func TestEndedTargetLeavesTheWaitingUpdate(t *testing.T) {
+	w := newWorld(t)
+	w.installed("1.0.0", "9.0.0", true)
+	w.busy = true
+	w.hqOffers("hold", map[string]Offer{"mate": w.offer("mate", "1.1.0", nil), "zcp": w.offer("zcp", "9.1.0", nil)})
+	w.request("u1", "update", map[string]string{"mate": "", "zcp": ""}, nil)
+	w.runOnce()
+	if v := w.rec().Committed["zcp"].Version; v != "9.1.0" || receipt(w, "u1").Result != "pending" {
+		t.Fatalf("zcp %s receipt %+v\n%s", v, receipt(w, "u1"), w.logText())
+	}
+	p := filepath.Join(t.TempDir(), "zcp-dev")
+	os.WriteFile(p, []byte("x"), 0o644)
+	w.pinned()
+	w.request("d1", "dev", nil, map[string]any{"artifacts": map[string]any{"zcp": map[string]string{"path": p, "version": "9.2.0-dev.1"}}})
+	w.hqOffers("hold", map[string]Offer{"mate": w.offer("mate", "1.2.0", nil), "zcp": w.offer("zcp", "9.2.0", nil)})
+	w.runOnce()
+	w.busy = false
+	w.runOnce()
+	rc := receipt(w, "u1")
+	if v := w.rec().Committed["zcp"].Version; v != "9.2.0-dev.1" || rc.Result != "committed" || rc.Outcome["zcp"].Version != "9.1.0" || w.serving().version != "1.2.0" {
+		t.Fatalf("zcp %s receipt %+v serving %+v\n%s", v, rc, w.serving(), w.logText())
+	}
+}
+
+// a release staged while the Mate is busy leaves only itself and what runs on disk.
+func TestSupersededStagedVersionIsPruned(t *testing.T) {
+	w := newWorld(t)
+	w.installed("1.0.0", "9.0.0", true)
+	w.busy = true
+	w.request("u1", "update", map[string]string{"mate": ""}, nil)
+	for _, v := range []string{"1.1.0", "1.2.0"} {
+		w.hqOffers("hold", map[string]Offer{"mate": w.offer("mate", v, nil)})
+		w.runOnce()
+		k := w.stage.pruned
+		if len(k) != 1 || !slices.Contains(k["mate"], "1.0.0") || !slices.Contains(k["mate"], v) || slices.Contains(k["mate"], "1.1.0") != (v == "1.1.0") {
+			t.Fatalf("%s staged: kept %v\n%s", v, k, w.logText())
+		}
 	}
 }
 

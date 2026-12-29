@@ -408,6 +408,7 @@ func (w *world) request(id, kind string, targets any, extra map[string]any) {
 }
 
 type fakeStage struct {
+	pruned  map[string][]string // the last Prune's keep
 	w       *world
 	mu      sync.Mutex
 	staged  map[string]Staged
@@ -481,7 +482,7 @@ func (s *fakeStage) StageLocal(ctx context.Context, comp, path, named string) (S
 	rel := s.w.releaseJSON(comp, v, nil, "dev")
 	return s.Stage(ctx, comp, Offer{Release: rel}, release.Expect{Component: comp, Repository: "zeropsio/" + comp, OS: "linux", Arch: "amd64", AllowDev: true})
 }
-func (s *fakeStage) Prune(map[string][]string) error { return nil }
+func (s *fakeStage) Prune(keep map[string][]string) error { s.pruned = keep; return nil }
 
 type fakeHQ struct {
 	mu    sync.Mutex
