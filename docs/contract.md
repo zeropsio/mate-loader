@@ -100,8 +100,11 @@ connection to the server as fd 4; the server says prepared and waits for go. No 
 means the server exits 0 touching nothing. During a run the loader talks to the server on
 `127.0.0.1:3773` under `/api/mate/update/`: `readiness` (protocol, version, bootId, phase
 `candidate` or `committed`, attempt, schema, ready, blockers), `drain`, `cancel`, `exit`, `commit` and
-`abandon` (`internal/server`). A Mate release declares `mate.contract` in its `package.json`; one
-without it is never started.
+`abandon` (`internal/server`). An `exit` that gets no answer (the line broke, no status) is no
+refusal by itself: the loader waits for the old server's process as after a `200`, and goes on once
+it is gone or the old boot's readiness names this attempt's exit; the old boot answering without it,
+or neither within the old server's exit time, is a refusal. A Mate release declares `mate.contract`
+in its `package.json`; one without it is never started.
 
 A staged zcp is smoke-tested with `zcp version` and `zcp selfcheck --mate` before it is committed.
 
