@@ -31,11 +31,12 @@ holds it.
 {"id": "<uuid>", "kind": "update", "targets": {"mate": "", "zcp": "9.430.0"}}
 ```
 
-- `targets` is an object of component (`mate`, `zcp`) to bare version; `""` is the newest the
-  policy allows; a leading `v` is dropped. Any other shape is refused.
+- `targets` is an object of component (`mate`, `zcp`) to bare version; `""` is the newest
+  offered; a leading `v` is dropped. Any other shape is refused.
 - Kinds:
-  - `update`: install the targets. The version is decided when the request is taken: the named
-    one, else what the browser was offered.
+  - `update`: install the targets. A named version is installed exactly or the request fails.
+    `""` is the newest offered when the update starts: a release while it waits (a busy Mate) moves
+    it to that one, and it fails for a version withdrawn only when no other is offered.
   - `dev`: install a dev build: `"artifacts": {"<component>": {"path": "...", "version": "..."}}`.
     Refused against production or an unreadable environment, without an active pin, or naming no
     artifact. A Mate artifact must be a `.tgz` or `.tar.gz` (extracted); any other file is a binary. The file must stay until the receipt is done.

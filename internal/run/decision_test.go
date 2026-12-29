@@ -53,6 +53,65 @@ func TestDevRequestWithoutAPinIsRefused(t *testing.T) {
 	}
 }
 
+// an update to the newest that waits on a busy Mate installs what is offered when it starts: a release
+// in the meantime moves it, with one receipt and nothing of the older version.
+func TestWaitingUpdateTakesTheNewest(t *testing.T) {
+	w := newWorld(t)
+	w.installed("1.0.0", "9.0.0", true)
+	w.hqOffers("hold", map[string]Offer{"mate": w.offer("mate", "1.1.0", nil)})
+	w.runOnce()
+	w.busy = true
+	w.request("u1", "update", map[string]string{"mate": ""}, nil)
+	w.runOnce()
+	if rc := receipt(w, "u1"); rc.Result != "pending" || rc.Resolved["mate"] != "1.1.0" {
+		t.Fatalf("busy: receipt %+v\n%s", rc, w.logText())
+	}
+	w.hqOffers("hold", map[string]Offer{"mate": w.offer("mate", "1.2.0", nil)})
+	w.runOnce()
+	if rc := receipt(w, "u1"); rc.Result != "pending" || rc.Resolved["mate"] != "1.2.0" || w.serving().version != "1.0.0" {
+		t.Fatalf("busy, 1.2.0 offered: receipt %+v\n%s", rc, w.logText())
+	}
+	w.busy = false
+	w.runOnce()
+	if rc := receipt(w, "u1"); rc.Result != "committed" || rc.Outcome["mate"].Version != "1.2.0" || w.serving().version != "1.2.0" {
+		t.Fatalf("receipt %+v serving %+v\n%s", rc, w.serving(), w.logText())
+	}
+}
+
+// a named version never moves: once another is offered in its place the request fails and says so.
+func TestWaitingUpdateToANamedVersionNeverMoves(t *testing.T) {
+	w := newWorld(t)
+	w.installed("1.0.0", "9.0.0", true)
+	w.hqOffers("hold", map[string]Offer{"mate": w.offer("mate", "1.1.0", nil)})
+	w.busy = true
+	w.request("u1", "update", map[string]string{"mate": "1.1.0"}, nil)
+	w.runOnce()
+	w.busy = false
+	w.hqOffers("hold", map[string]Offer{"mate": w.offer("mate", "1.2.0", nil)})
+	w.runOnce()
+	if rc := receipt(w, "u1"); rc.Result != "failed" || !strings.Contains(rc.Outcome["mate"].Why, "1.1.0 is not offered") || w.serving().version != "1.0.0" {
+		t.Fatalf("receipt %+v serving %+v\n%s", rc, w.serving(), w.logText())
+	}
+}
+
+// an update to the newest committed by a run that died before its receipt settles on that version: a
+// release since is the next press's, never a second switch of this one.
+func TestCommittedNewestDoesNotMoveOn(t *testing.T) {
+	w := newWorld(t)
+	w.installed("1.0.0", "9.0.0", true)
+	rec := w.rec()
+	q := record.Request{ID: "u1", Kind: "update", Targets: map[string]string{"mate": ""}, Decision: &record.Decision{Origin: "https://hq.test"}}
+	q.Decide("mate", "1.0.0")
+	rec.Requests = append(rec.Requests, q)
+	rec.Receipt("u1", "update", rec.LastAsk)
+	(record.Store{Dir: w.dir}).Save(rec)
+	w.hqOffers("hold", map[string]Offer{"mate": w.offer("mate", "1.1.0", nil)})
+	w.runOnce()
+	if rc := receipt(w, "u1"); rc.Result != "committed" || rc.Outcome["mate"].Version != "1.0.0" || w.serving().version != "1.0.0" {
+		t.Fatalf("receipt %+v serving %+v\n%s", rc, w.serving(), w.logText())
+	}
+}
+
 // intake stores the decision: origin, the version offered at the press, the dev pin.
 func TestIntakeStoresTheDecision(t *testing.T) {
 	w := newWorld(t)
@@ -93,15 +152,15 @@ func TestRequestForAnotherOriginIsStale(t *testing.T) {
 	}
 }
 
-// HQ withdraws the decided release and offers an intermediate one: the request fails
+// HQ withdraws the named release and offers an intermediate one: the request fails
 // with a receipt and never moves to the intermediate version.
-func TestWithdrawnDecisionFailsAndNeverMoves(t *testing.T) {
+func TestWithdrawnNamedVersionFailsAndNeverMoves(t *testing.T) {
 	w := newWorld(t)
 	w.installed("1.0.0", "9.0.0", true)
 	w.hqOffers("hold", map[string]Offer{"mate": w.offer("mate", "1.2.0", nil)})
 	w.runOnce()
 	w.busy = true
-	w.request("u1", "update", map[string]string{"mate": ""}, nil)
+	w.request("u1", "update", map[string]string{"mate": "1.2.0"}, nil)
 	w.runOnce()
 	w.busy = false
 	w.hqOffers("hold", map[string]Offer{"mate": w.offer("mate", "1.1.0", nil)})
@@ -248,7 +307,7 @@ func TestRequestWithoutADecisionNeverPanics(t *testing.T) {
 }
 
 // two updates admitted before any offer are both resolved by the same
-// discovery; when HQ then withdraws that release for a newer one, both fail and neither moves.
+// discovery; when HQ then withdraws that release for a newer one, both move to it.
 func TestEveryRequestIsDecidedByTheSameDiscovery(t *testing.T) {
 	w := newWorld(t)
 	w.installed("1.0.0", "9.0.0", true)
@@ -269,28 +328,41 @@ func TestEveryRequestIsDecidedByTheSameDiscovery(t *testing.T) {
 	w.hq.ans.Withdrawn = []string{"mate@1.1.0"}
 	w.runOnce()
 	for _, id := range []string{"u1", "u2"} {
-		if rc := receipt(w, id); rc.Result != "failed" || !strings.Contains(rc.Outcome["mate"].Why, "withdrew") {
+		if rc := receipt(w, id); rc.Result != "committed" || rc.Outcome["mate"].Version != "1.2.0" {
 			t.Fatalf("%s receipt %+v\n%s", id, rc, w.logText())
 		}
 	}
-	if w.serving().version != "1.0.0" {
+	if w.serving().version != "1.2.0" {
 		t.Fatalf("serving %+v", w.serving())
 	}
 }
 
-// HQ withdraws the decided release between discovery and the switch:
-// the switch's answer fails the request in the same run, with nothing installed.
+// HQ withdraws the named release between discovery and the switch: the switch's answer fails the
+// request in the same run, with nothing installed. An update to the newest installs nothing either and
+// ends at the next discovery: failed when only the withdrawn release is offered, else on the newer one.
 func TestSwitchWithdrawalFailsTheDecision(t *testing.T) {
 	w := newWorld(t)
 	w.installed("1.0.0", "9.0.0", true)
 	w.hqOffers("hold", map[string]Offer{"mate": w.offer("mate", "1.1.0", nil)})
 	w.runOnce()
-	w.request("u1", "update", map[string]string{"mate": ""}, nil)
+	w.request("u1", "update", map[string]string{"mate": "1.1.0"}, nil)
+	w.request("u2", "update", map[string]string{"mate": ""}, nil)
 	withdrawn := w.hq.ans
 	withdrawn.Withdrawn = []string{"mate@1.1.0"}
 	w.hq.then = []Answer{w.hq.ans, withdrawn}
 	w.runOnce()
 	if rc := receipt(w, "u1"); rc.Result != "failed" || !strings.Contains(rc.Outcome["mate"].Why, "withdrew") || w.serving().version != "1.0.0" {
 		t.Fatalf("receipt %+v serving %+v\n%s", rc, w.serving(), w.logText())
+	}
+	if rc := receipt(w, "u2"); rc.Result != "pending" {
+		t.Fatalf("newest at the switch: receipt %+v\n%s", rc, w.logText())
+	}
+	w.hq.ans = withdrawn
+	w.request("u3", "update", map[string]string{"mate": ""}, nil)
+	w.runOnce()
+	for _, id := range []string{"u2", "u3"} {
+		if rc := receipt(w, id); rc.Result != "failed" || !strings.Contains(rc.Outcome["mate"].Why, "withdrew") {
+			t.Fatalf("%s: only the withdrawn release is offered: receipt %+v\n%s", id, rc, w.logText())
+		}
 	}
 }

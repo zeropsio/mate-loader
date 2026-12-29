@@ -105,7 +105,7 @@ func TestReceiptCapKeepsOpen(t *testing.T) {
 func TestDecideWithoutADecision(t *testing.T) {
 	q := Request{ID: "old", Kind: "update", Targets: map[string]string{"mate": ""}}
 	q.Decide("mate", "1.1.0")
-	if q.Target("mate") != "1.1.0" || q.Targets["mate"] != "1.1.0" {
+	if q.Target("mate") != "1.1.0" || !q.Newest("mate") {
 		t.Fatalf("%+v", q)
 	}
 }

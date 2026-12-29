@@ -151,8 +151,8 @@ func (r *Runner) intake() {
 		q := record.Request{ID: in.ID, Kind: in.Kind, Targets: targets, Dev: in.Dev, At: now, Reason: in.Reason, Until: in.Until}
 		switch q.Kind {
 		case "update":
-			// decided now: the named version, else what the browser was offered; nothing offered yet (no
-			// discovery so far, or nothing newer) is resolved once by this run's discovery
+			// the named version, else the offer known now, which each discovery decides again until the
+			// update starts (executeRequests)
 			if r.Cfg.OriginErr != nil {
 				// the origin does not read: admission waits undecided, and the first run that reads it
 				// decides (refuseStale), never refused as stale for an origin it was never admitted for
@@ -199,7 +199,8 @@ func (r *Runner) intake() {
 				if !slices.Contains(Components, comp) {
 					why = "dev: unknown component " + strconv.Quote(comp)
 				}
-				q.Decide(comp, DevName(comp, path, q.DevVersion[comp]))
+				q.Targets[comp] = DevName(comp, path, q.DevVersion[comp])
+				q.Decide(comp, q.Targets[comp])
 			}
 			switch {
 			case r.Cfg.Production || r.Cfg.OriginErr != nil:
@@ -567,13 +568,14 @@ func (r *Runner) updateIDs(comp string) []string {
 	return ids
 }
 
-// failWithdrawn fails every update request whose decided version of comp HQ withdrew: the request ends
-// there and never moves to another version, at discovery and at the switch alike.
+// failWithdrawn fails every update request that named a version of comp HQ withdrew: the request ends
+// there and never moves to another version, at discovery and at the switch alike. One for the newest
+// stays: allowed refuses the withdrawn version and the next discovery decides (executeRequests).
 func (r *Runner) failWithdrawn(comp string) {
 	cur, have := r.committedOf(comp)
 	for _, id := range r.updateIDs(comp) {
 		q := r.request(id)
-		if q == nil || q.Decision == nil {
+		if q == nil || q.Decision == nil || q.Newest(comp) {
 			continue
 		}
 		// a committed target stays committed and settles from its record
@@ -655,6 +657,7 @@ func (r *Runner) stageDev(ctx context.Context, staged map[string]Staged) {
 				q.Decision.Channel = map[string]string{}
 			}
 			q.Decision.Channel[comp] = cmp.Or(st.Manifest.Channel, "stable")
+			q.Targets[comp] = st.Manifest.Version
 			q.Decide(comp, st.Manifest.Version)
 			staged[comp] = st
 		}

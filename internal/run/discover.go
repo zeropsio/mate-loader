@@ -1,6 +1,7 @@
 package run
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -386,10 +387,11 @@ func (r *Runner) offerNow() map[string]string {
 }
 
 // executeRequests carries out the oldest update request's decision for comp against this discovery's
-// offer (offered, "" when HQ offers nothing for comp); called under r.mu. An undecided target (no
-// offer known at intake) is resolved here once, to the offer, or to the committed version when
-// nothing is offered. A decided version HQ withdrew fails with a receipt and never moves to another
-// version; one no longer offered fails at once and never blocks later updates (F6).
+// offer (offered, "" when HQ offers nothing for comp); called under r.mu. An update to the newest is
+// decided here by every discovery until its version is committed: to the offer, or to the committed
+// version when it has none and nothing newer is offered. A named version HQ withdrew fails with a
+// receipt and never moves to another version; one no longer offered fails at once and never blocks
+// later updates (F6).
 func (r *Runner) executeRequests(comp, offered string) {
 	cur, have := r.committedOf(comp)
 	// one discovery, one offer: every admitted request is resolved against the same (queue-head finding)
@@ -401,27 +403,29 @@ func (r *Runner) executeRequests(comp, offered string) {
 			continue // admitted while the origin did not read: decided once it reads
 		}
 		t := q.Target(comp)
-		if t == "" {
-			t = offer
-			if t == "" && offered != "" && (!have || newer(offered, cur.Version)) {
+		// a committed decision is this update's end, whatever is offered since: it settles from the record
+		if q.Newest(comp) && !(have && t == cur.Version) {
+			next := offer
+			if next == "" && offered != "" && (!have || newer(offered, cur.Version)) {
 				// the newest offered is not installable (marked failed, withdrawn): decided to it, so the
 				// receipt names why it ends (found in testing: --wait sat on a judged-down newest)
-				t = offered
+				next = offered
 			}
-			if t == "" && have {
-				t = cur.Version
-			}
-			if t == "" {
+			next = cmp.Or(next, t, cur.Version)
+			if next == "" {
 				continue // a birth with nothing offered: decided by a later discovery
 			}
-			q.Decide(comp, t)
-			_ = r.save()
+			if next != t {
+				t = next
+				q.Decide(comp, t)
+				_ = r.save()
+			}
 		}
 		switch {
 		case have && t == cur.Version:
 			// settles committed from the record
 		case slices.Contains(r.rec.Withdrawn, comp+"@"+t):
-			r.failTarget(q, comp, "HQ withdrew "+comp+" "+t+"; the request does not move to another version")
+			r.failTarget(q, comp, "HQ withdrew "+comp+" "+t)
 		case offered == "":
 			// nothing offered this time: the decision waits
 		case offered != t:

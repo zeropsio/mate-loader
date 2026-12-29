@@ -102,21 +102,20 @@ type Policy struct {
 type Request struct {
 	ID      string            `json:"id"`
 	Kind    string            `json:"kind"`              // update, restart, dev, hold-local, release-local
-	Targets map[string]string `json:"targets,omitempty"` // component -> version ("" newest)
+	Targets map[string]string `json:"targets,omitempty"` // component -> version as asked ("" newest); an update's is never rewritten
 	Dev     map[string]string `json:"dev,omitempty"`     // component -> local artifact path (dev, under a pin)
 	// DevVersion is the version a dev request names for its artifact (C4 revision 7); empty: from the name.
 	DevVersion map[string]string `json:"devVersion,omitempty"`
 	At         time.Time         `json:"at"`
 	Until      time.Time         `json:"until,omitempty"` // hold-local's end
 	Reason     string            `json:"reason,omitempty"`
-	// Decision is what the loader decided for an update or dev request once, at intake:
-	// every later run executes it and decides nothing again.
+	// Decision is what the loader decided for an update or dev request. A named version and a dev
+	// build are decided once, at intake; an update to the newest again by each discovery (Newest).
 	Decision *Decision `json:"decision,omitempty"`
 }
 
-// Decision is an update or dev request's one decision. Targets is the resolved version per component
-// ("" only for an update admitted before any offer was known: the run's first discovery resolves it,
-// once). Channel is the staged manifest's channel of a dev build, set when it is staged. Pin is the pin
+// Decision is an update or dev request's decision. Targets is the resolved version per component
+// ("" only for an update admitted before any offer was known: the run's first discovery resolves it). Channel is the staged manifest's channel of a dev build, set when it is staged. Pin is the pin
 // a dev request was admitted under.
 type Decision struct {
 	Origin  string            `json:"origin"`
@@ -134,7 +133,14 @@ func (q *Request) Target(comp string) string {
 	return q.Targets[comp]
 }
 
-// Decide stores comp's resolved version in the decision and the targets; a request with no decision
+// Newest says whether q is an update that asked for the newest version of comp: what it installs is
+// the newest offered when it starts, so a release while it waits moves it and never fails it.
+func (q *Request) Newest(comp string) bool {
+	v, ok := q.Targets[comp]
+	return ok && v == "" && q.Kind == "update"
+}
+
+// Decide stores comp's resolved version in the decision, beside what was asked; a request with no decision
 // yet (recorded before decisions existed) gets one, never a nil dereference.
 func (q *Request) Decide(comp, v string) {
 	if q.Decision == nil {
@@ -144,7 +150,6 @@ func (q *Request) Decide(comp, v string) {
 		q.Decision.Targets = map[string]string{}
 	}
 	q.Decision.Targets[comp] = v
-	q.Targets[comp] = v
 }
 
 // Outcome of one component in a receipt.
