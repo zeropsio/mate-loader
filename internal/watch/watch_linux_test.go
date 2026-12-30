@@ -3,7 +3,6 @@ package watch
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -15,88 +14,6 @@ import (
 	"testing/synctest"
 	"time"
 )
-
-type queue struct {
-	packets []Packet
-	closed  chan struct{}
-	frozen  bool
-	drops   func()
-}
-
-func (q *queue) Peek(end time.Time) (Packet, error) {
-	if len(q.packets) > 0 {
-		return q.packets[0], nil
-	}
-	if !q.frozen {
-		select {
-		case <-time.After(time.Until(end)):
-			return Packet{}, os.ErrDeadlineExceeded
-		case <-q.closed:
-		}
-	} else {
-		<-q.closed
-	}
-	return Packet{}, io.EOF
-}
-func (q *queue) Drain()      { close(q.closed) }
-func (q *queue) Take() error { q.packets = q.packets[1:]; return nil }
-func (q *queue) Close() error {
-	select {
-	case <-q.closed:
-	default:
-		close(q.closed)
-	}
-	return nil
-}
-func (q *queue) Drops() (uint32, error) {
-	if q.drops != nil {
-		q.drops()
-		return 1, nil
-	}
-	return 0, nil
-}
-
-type journal struct {
-	data   []byte
-	writes int
-}
-
-func (j *journal) Read() ([]byte, bool) { return j.data, j.data != nil }
-func (j *journal) Write(b []byte) error { j.data = b; j.writes++; return nil }
-
-type sink struct {
-	empty int
-	items []Item
-	check func(Item)
-}
-
-func (s *sink) Ready() bool { return true }
-func (s *sink) Send(b Batch, _ func(time.Time)) {
-	if len(b.Items) == 0 {
-		s.empty++
-	}
-	for _, i := range b.Items {
-		s.items = append(s.items, i)
-		if i.Visit != nil && s.check != nil {
-			s.check(i)
-		}
-	}
-}
-func (s *sink) Close(time.Duration) {}
-func opening(port uint16) Packet {
-	return Packet{Bytes: packet4(5, 0, 6, tcpHeader(port, 2)), At: time.Now()}
-}
-
-func fixture(q *queue, j *journal, s *sink) *owner {
-	q.closed = make(chan struct{})
-	st, _, _ := Begin(Found{Socket: true, Memory: DecodeState(j.data), Now: time.Now(), Boot: "same", ContainerStart: time.Now()})
-	return &owner{
-		State: st, sock: q, mem: j, sender: s, now: time.Now,
-		disk:   &Saver{save: func([]byte) error { return nil }},
-		look:   func() ([]Conn, error) { return nil, nil },
-		notify: func(string) {}, stopping: func(context.Context) bool { return false },
-	}
-}
 
 func startOwner(t *testing.T, w *owner) func() {
 	ctx, cancel := context.WithCancel(t.Context())
@@ -760,4 +677,46 @@ func TestOwnerUnchanged(t *testing.T) {
 			t.Errorf("%d writes for start and one baseline", j.writes)
 		}
 	})
+}
+
+func TestDoorSocket(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/door"
+	stale, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale.SetUnlinkOnClose(false)
+	stale.Close()
+	w := fixture(new(queue), new(journal), new(sink))
+	w.cfg.Dir = dir
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- w.run(ctx) }()
+	defer func() {
+		cancel()
+		if err := receive(t, done); err != nil {
+			t.Error(err)
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Error("door remains")
+		}
+	}()
+	for end := time.Now().Add(time.Second); ; time.Sleep(time.Millisecond) {
+		c, err := net.Dial("unix", path)
+		if err != nil {
+			if time.Now().After(end) {
+				t.Fatal(err)
+			}
+			continue
+		}
+		defer c.Close()
+		if l := (peer{c, json.NewDecoder(c)}).next(t); l.Hello.Container != w.Container || l.Hello.Number != 1 {
+			t.Fatal(l)
+		}
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0600 {
+			t.Fatal("door permissions")
+		}
+		return
+	}
 }

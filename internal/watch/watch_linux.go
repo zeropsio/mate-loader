@@ -118,7 +118,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	env := make(chan map[string]string)
 	w.env = env
-	w.retry = make(chan struct{}, 1)
+	w.retry = make(chan struct{})
 	work, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go environment(work, cfg.Folder, env, w.retry, WatchFolder)

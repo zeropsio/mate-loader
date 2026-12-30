@@ -16,6 +16,7 @@ const (
 )
 
 type Visit struct {
+	Separate    int64 `json:",omitempty"`
 	Number      int64
 	Way         string
 	Address     netip.Addr
@@ -32,12 +33,16 @@ type Visit struct {
 	listed           bool
 }
 
+// An unproved computer already has its own visit number, even if another
+// connection from that address is still open.
 type visitor struct {
-	way     string
-	address netip.Addr
+	separate int64
+	way      string
+	address  netip.Addr
 }
 
 type connection struct {
+	Computer           int64 `json:",omitempty"`
 	Key                Key
 	Address            netip.Addr
 	Seq                *uint32
@@ -47,6 +52,7 @@ type connection struct {
 }
 
 type Core struct {
+	vouch     func(*connection) bool
 	Addresses Addresses
 	Last      int64
 	Visits    deadlines
@@ -114,11 +120,11 @@ func (c *Core) Opened(s SYN, at time.Time) (*Visit, bool) {
 }
 
 // Keep the previous look intact until every key has been matched.
-func (c *Core) Standing(keys []Key, at time.Time) (fresh []*Visit) {
+func (c *Core) Standing(keys []Key, at time.Time) (fresh []Visit) {
 	c.remember(at)
 	for _, k := range keys {
 		if v, newConn := c.meet(k, nil, at); newConn {
-			fresh = append(fresh, v)
+			fresh = append(fresh, *v)
 		}
 	}
 	for _, v := range c.Visits {
@@ -148,8 +154,7 @@ func (r *connection) expired(at time.Time) bool {
 }
 
 func (c *Core) meet(k Key, seq *uint32, at time.Time) (*Visit, bool) {
-	way := Way(k.Local.Port())
-	if way == "" {
+	if Way(k.Local.Port()) == "" {
 		return nil, false
 	}
 	k = unmapped(k)
@@ -157,14 +162,17 @@ func (c *Core) meet(k Key, seq *uint32, at time.Time) (*Visit, bool) {
 	fresh := r == nil || r.expired(at)
 	if !fresh && seq != nil {
 		if r.Seq == nil {
-			fresh = r.Excluded || at.After(r.First)
+			fresh = at.After(r.First)
 		} else {
 			fresh = *seq != *r.Seq
 		}
 	}
 	if fresh {
 		r = &connection{Key: k, Address: c.Addresses.Told(k.Remote.Addr()), First: at, Seen: at}
-		if len(c.recent) < remembered {
+		if c.vouch != nil {
+			r.Excluded = c.vouch(r)
+		}
+		if len(c.recent) < remembered || r.Computer != 0 {
 			c.recent[k] = r
 		}
 	}
@@ -180,7 +188,15 @@ func (c *Core) meet(k Key, seq *uint32, at time.Time) (*Visit, bool) {
 		return nil, false
 	}
 
-	id := visitor{way, r.Address}
+	var n int64
+	if fresh {
+		n = c.Number()
+	}
+	return c.visit(r, at, seq == nil, n), fresh
+}
+
+func (c *Core) visit(r *connection, at time.Time, listed bool, n int64) *Visit {
+	id := visitor{r.Computer, Way(r.Key.Local.Port()), r.Address}
 	v := c.open[id]
 	if v != nil && !v.Standing && at.Sub(v.Seen) >= visitInterval {
 		heap.Remove(&c.Visits, v.index)
@@ -191,17 +207,17 @@ func (c *Core) meet(k Key, seq *uint32, at time.Time) (*Visit, bool) {
 		if c.open == nil {
 			c.open = make(map[visitor]*Visit)
 		}
-		v = &Visit{Way: id.way, Address: id.address, Began: at, Seen: at, Credits: burst, index: -1}
+		v = &Visit{Separate: r.Computer, Way: id.way, Address: id.address, Began: at, Seen: r.Seen, Standing: r.Standing, Credits: burst, index: -1}
 		c.open[id] = v
 	}
 	if at.After(v.Seen) {
 		v.Seen = at
 	}
-	if seq == nil {
+	if listed {
 		v.listed = true
 	}
-	if fresh {
-		v.Newest = c.Number()
+	if n != 0 {
+		v.Newest = n
 		v.Times++
 		if v.Times == 1 {
 			v.Number = v.Newest
@@ -210,10 +226,10 @@ func (c *Core) meet(k Key, seq *uint32, at time.Time) (*Visit, bool) {
 	}
 	if v.index < 0 {
 		heap.Push(&c.Visits, v)
-	} else if seq != nil {
+	} else if !listed {
 		heap.Fix(&c.Visits, v.index)
 	}
-	return v, fresh
+	return v
 }
 
 func (v *Visit) deadline() time.Time {
@@ -264,7 +280,7 @@ func (c *Core) Due(at time.Time) []Visit {
 		}
 		if !v.Standing && at.Sub(v.Seen) >= visitInterval {
 			heap.Pop(&c.Visits)
-			delete(c.open, visitor{v.Way, v.Address})
+			delete(c.open, visitor{v.Separate, v.Way, v.Address})
 			reports = append(reports, v.end())
 		} else {
 			v.tell(at)
@@ -334,7 +350,7 @@ func (c *Core) UnmarshalJSON(data []byte) error {
 	}
 	for i, v := range c.Visits {
 		v.index = i
-		c.open[visitor{v.Way, v.Address}] = v
+		c.open[visitor{v.Separate, v.Way, v.Address}] = v
 	}
 	for _, r := range state.Recent {
 		c.recent[r.Key] = r

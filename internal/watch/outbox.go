@@ -41,6 +41,7 @@ type reportItem struct {
 
 type Item struct {
 	reportItem
+	Covers   int64 `json:",omitempty"`
 	Revision int64
 	At       time.Time
 	Tries    int
@@ -53,6 +54,8 @@ type Item struct {
 }
 
 type Outbox struct {
+	Highest    int64
+	announce   func(closing)
 	Container  string
 	Items      []*Item
 	Generation int64
@@ -67,16 +70,34 @@ type Batch struct {
 	generation int64
 }
 
-func (o *Outbox) put(r reportItem, at time.Time) {
+// Until HQ keeps the replacement, the earliest item it covers still waits.
+func (i *Item) first() int64 {
+	if i.Covers != 0 {
+		return i.Covers
+	}
+	return i.Number
+}
+
+func (o *Outbox) put(r reportItem, at time.Time) *Item {
+	if o.announce != nil && r.Visit == nil {
+		kind := "variables"
+		if r.Started != nil {
+			kind = "started"
+		} else if r.Unwatched != nil {
+			kind = "unwatched"
+		}
+		o.announce(closing{Number: r.Number, Kind: kind, At: at})
+	}
 	o.Sequence++
 	i := &Item{reportItem: r, Revision: o.Sequence, At: at, Due: at}
 	for j, old := range o.Items {
 		if old.Number == i.Number {
 			o.Items[j] = i
-			return
+			return i
 		}
 	}
 	o.Items = append(o.Items, i)
+	return i
 }
 
 func (o *Outbox) Visit(v Visit, at time.Time) {
@@ -103,8 +124,8 @@ func (o *Outbox) Variables(n int64, at time.Time) {
 	o.put(reportItem{Number: n, Variables: true}, at)
 }
 
-func (o *Outbox) Unwatched(n int64, from, to, at time.Time) {
-	o.put(reportItem{Number: n, Unwatched: &span{from.UTC(), to.UTC()}}, at)
+func (o *Outbox) Unwatched(n int64, from, to, at time.Time) *Item {
+	return o.put(reportItem{Number: n, Unwatched: &span{from.UTC(), to.UTC()}}, at)
 }
 
 const (
@@ -271,6 +292,17 @@ func (o *Outbox) answer(b Batch, keep func(*Item) bool, retry func(*Item)) {
 }
 
 func (o *Outbox) Kept(b Batch, numbers []int64) {
+	if b.generation != o.Generation {
+		return
+	}
+	for _, i := range b.Items {
+		if slices.Contains(numbers, i.Number) {
+			o.Highest = max(o.Highest, i.Number)
+			if i.Visit != nil {
+				o.Highest = max(o.Highest, i.Visit.Newest)
+			}
+		}
+	}
 	o.answer(b, func(i *Item) bool { return slices.Contains(numbers, i.Number) }, nil)
 }
 
@@ -318,7 +350,7 @@ func (o *Outbox) Refused(b Batch, at time.Time, number func() int64) {
 		from = to.Add(-time.Second)
 	}
 	o.Items = slices.DeleteFunc(o.Items, func(i *Item) bool { return i == lost })
-	o.Unwatched(number(), from, to, at)
+	o.Unwatched(number(), from, to, at).Covers = lost.first()
 }
 
 func (o *Outbox) Lost(at time.Time, number func() int64) {
@@ -374,10 +406,15 @@ func (o *Outbox) Lost(at time.Time, number func() int64) {
 		}
 		o.Overflow = n
 		o.Items = slices.DeleteFunc(o.Items, func(i *Item) bool { return remove[i] })
-		o.Unwatched(n, from, to, at)
+		replacement := o.Unwatched(n, from, to, at)
+		for i := range remove {
+			replacement.Covers = min(replacement.first(), i.first())
+		}
 	}
 	if excess > 0 && len(variables) > 1 {
-		for _, i := range variables[:min(excess, len(variables)-1)] {
+		cut := min(excess, len(variables)-1)
+		for _, i := range variables[:cut] {
+			variables[cut].Covers = min(variables[cut].first(), i.first())
 			remove[i] = true
 		}
 		o.Items = slices.DeleteFunc(o.Items, func(i *Item) bool { return remove[i] })
@@ -386,8 +423,9 @@ func (o *Outbox) Lost(at time.Time, number func() int64) {
 
 func (o *Outbox) Moved(at time.Time) {
 	o.Generation++
+	o.Highest = 0
 	for _, i := range o.Items {
-		*i = Item{reportItem: i.reportItem, Revision: i.Revision, At: i.At, Due: at}
+		*i = Item{reportItem: i.reportItem, Covers: i.Covers, Revision: i.Revision, At: i.At, Due: at}
 	}
 }
 

@@ -32,6 +32,7 @@ type Packet struct {
 type socket interface {
 	Peek(time.Time) (Packet, error)
 	Take() error
+	Empty() (bool, error)
 	Drops() (uint32, error)
 	Close() error
 	Drain()
@@ -45,6 +46,16 @@ type reporter interface {
 
 type owner struct {
 	State
+	vouched            bool
+	saveComputer       bool
+	checkTake          atomic.Bool
+	lookFailed         bool
+	readEnv            bool
+	envSent, envDone   int64
+	listener           net.Listener
+	warned             bool
+	clients            map[*client]bool
+	requests           chan request
 	replaced           func() bool
 	lookup             func(context.Context, string, string) ([]netip.Addr, error)
 	answers            map[string][]netip.Addr
@@ -186,8 +197,12 @@ func (w *owner) computer(k Key) bool {
 		w.computers = nil
 	} else if w.computers == nil || !info.ModTime().Equal(w.modified) {
 		w.computers = nil
-		var list struct{ Addresses []netip.Addr }
+		var list struct {
+			Addresses []netip.Addr
+			Vouched   bool
+		}
 		if b, err := os.ReadFile(w.cfg.Computers); err == nil && json.Unmarshal(b, &list) == nil {
+			w.vouched = list.Vouched
 			w.modified = info.ModTime()
 			w.computers = make(map[netip.Addr]bool)
 			for _, a := range list.Addresses {
@@ -219,18 +234,21 @@ func (w *owner) requestLook(now time.Time) {
 
 func (w *owner) standing(o observation) {
 	w.looking = false
+	w.lookFailed = o.err != nil
 	if o.err == nil {
 		var keys []Key
 		for _, c := range o.rows {
 			if c.State != Established || c.Own() || Way(c.Local.Port()) == "" {
 				continue
 			}
-			if w.computer(c.Key()) {
+			if w.computer(c.Key()) && !w.vouched {
 				w.Core.Known(c.Key())
 			}
 			keys = append(keys, c.Key())
 		}
-		w.Core.Standing(keys, o.at)
+		for _, v := range w.Core.Standing(keys, o.at) {
+			w.visit(v, o.at)
+		}
 	}
 	if w.again {
 		w.again = false
@@ -249,11 +267,13 @@ func (w *owner) packet(p Packet, now time.Time) {
 			w.extra = now.Add(250 * time.Millisecond)
 		}
 	case Opens:
-		if w.computer(syn.Key) {
+		if w.computer(syn.Key) && !w.vouched {
 			w.Core.Known(syn.Key)
 			return
 		}
-		w.Core.Opened(syn, p.At)
+		if v, fresh := w.Core.Opened(syn, p.At); fresh {
+			w.visit(*v, p.At)
+		}
 	}
 }
 
@@ -269,12 +289,13 @@ func (w *owner) save(now time.Time) error {
 		return err
 	}
 	w.disk.Write(b)
+	w.saveComputer = false
 	w.sequence, w.saved = w.Outbox.Sequence, w.Core.Last
 	return nil
 }
 
 func (w *owner) turn(now time.Time, force bool) error {
-	// Once computers listen, tell the connected computer here, before the report.
+	w.expire(now)
 	for _, v := range w.Core.Due(now) {
 		w.Outbox.Visit(v, now)
 	}
@@ -282,7 +303,7 @@ func (w *owner) turn(now time.Time, force bool) error {
 	// Every new connection is safe before its packet leaves the queue. In a flood a save grows
 	// with what is remembered, so there a crash may lose up to a second of a visit's extra tries.
 	fresh := w.saved != w.Core.Last && len(w.Core.recent) <= 256
-	if force || fresh || w.sequence != w.Outbox.Sequence || now.Sub(w.Mark) >= time.Second {
+	if force || w.saveComputer || fresh || w.sequence != w.Outbox.Sequence || now.Sub(w.Mark) >= time.Second {
 		if err := w.save(now); err != nil {
 			return err
 		}
@@ -324,9 +345,10 @@ type reading struct {
 	p     Packet
 	err   error
 	alive bool
+	taken bool
 }
 
-func readPackets(ctx context.Context, s socket, now func() time.Time, out chan<- reading, take <-chan struct{}) {
+func readPackets(ctx context.Context, s socket, now func() time.Time, out chan<- reading, take <-chan struct{}, check *atomic.Bool) {
 	end := now().Add(5 * time.Second)
 	for {
 		p, err := s.Peek(end)
@@ -335,7 +357,7 @@ func readPackets(ctx context.Context, s socket, now func() time.Time, out chan<-
 			end = now().Add(5 * time.Second)
 		}
 		select {
-		case out <- reading{p, err, alive}:
+		case out <- reading{p: p, err: err, alive: alive}:
 		case <-ctx.Done():
 			return
 		}
@@ -356,6 +378,13 @@ func readPackets(ctx context.Context, s socket, now func() time.Time, out chan<-
 			case <-ctx.Done():
 			}
 			return
+		}
+		if check.Swap(false) {
+			select {
+			case out <- reading{taken: true, p: p}:
+			case <-ctx.Done():
+				return
+			}
 		}
 	}
 }
@@ -399,6 +428,9 @@ func (w *owner) next(now time.Time) time.Duration {
 			at = t
 		}
 	}
+	for _, p := range w.Waiting {
+		earlier(p.At.Add(proofWindow), true)
+	}
 	earlier(w.extra, !w.extra.IsZero())
 	earlier(w.Core.Next())
 	earlier(w.settling.Next())
@@ -423,15 +455,27 @@ func (w *owner) run(ctx context.Context) error {
 	}()
 	defer w.sender.Close(500 * time.Millisecond)
 	now := w.now()
+	w.Core.vouch = w.vouch
 	w.requestLook(now)
 	if w.sock != nil {
-		go readPackets(workers, w.sock, w.now, packets, take)
+		go readPackets(workers, w.sock, w.now, packets, take, &w.checkTake)
 	} else {
 		log.Print("watch: not watched, packet socket unavailable")
 	}
 	if err := w.turn(now, true); err != nil {
 		return err
 	}
+	w.Outbox.announce = w.announce
+	w.clients = make(map[*client]bool)
+	if w.requests == nil {
+		w.requests = make(chan request)
+	}
+	w.listen(workers)
+	defer func() {
+		if w.listener != nil {
+			w.listener.Close()
+		}
+	}()
 	var heartbeat <-chan time.Time
 	if w.sock == nil {
 		fallback := time.NewTicker(5 * time.Second)
@@ -449,6 +493,11 @@ func (w *owner) run(ctx context.Context) error {
 	for {
 		timer.Reset(w.next(w.now()))
 		var ack, force, exit bool
+		var err error
+		var read chan struct{}
+		if w.readEnv {
+			read = w.retry
+		}
 		select {
 		case <-stop:
 			w.notify("STOPPING=1")
@@ -459,11 +508,15 @@ func (w *owner) run(ctx context.Context) error {
 			} else {
 				exit = true
 			}
+		case r := <-w.requests:
+			force = w.request(r)
 		case r := <-packets:
 			if r.alive {
 				w.notify("WATCHDOG=1")
 			}
 			switch {
+			case r.taken:
+				force, err = w.checkPackets(r.p.At)
 			case r.err == nil:
 				w.packet(r.p, w.now())
 				ack = true
@@ -478,7 +531,14 @@ func (w *owner) run(ctx context.Context) error {
 			}
 		case o := <-w.rows:
 			w.standing(o)
+			// Both environment channels are unbuffered. Once the worker takes
+		// this request, the next result must come from a new file read.
+		case read <- struct{}{}:
+			w.readEnv = false
+			w.envSent++
+			force, err = w.checkPackets(time.Time{})
 		case env := <-w.env:
+			w.envDone = w.envSent
 			force = env != nil && (!w.Names.Ready || w.Origin == "")
 			w.variables(workers, env, w.now())
 		case a := <-w.resolved:
@@ -492,6 +552,7 @@ func (w *owner) run(ctx context.Context) error {
 			}
 		case r := <-w.results:
 			w.result(r)
+			force = r.Outcome == Kept
 		case <-w.wake:
 		case <-heartbeat:
 			w.notify("WATCHDOG=1")
@@ -505,11 +566,12 @@ func (w *owner) run(ctx context.Context) error {
 			} else if w.sock = w.open(); w.sock != nil {
 				heartbeat = nil
 				w.gap(now, "packet capture resumed")
-				go readPackets(workers, w.sock, w.now, packets, take)
+				go readPackets(workers, w.sock, w.now, packets, take, &w.checkTake)
 			} else if now.Sub(w.LastReading) >= 5*time.Minute {
 				w.gap(now, "packet socket unavailable")
 			}
 		case <-minute.C:
+			w.listen(workers)
 			if !draining && w.replaced != nil && w.replaced() {
 				exit = true
 			} else {
@@ -519,7 +581,7 @@ func (w *owner) run(ctx context.Context) error {
 		case <-timer.C:
 			now = w.now()
 			if w.settling.Retry(now) {
-				signal(w.retry)
+				w.readEnv = true
 				w.settling.retry = time.Time{}
 			}
 			if w.settling.Due(now) {
@@ -533,9 +595,13 @@ func (w *owner) run(ctx context.Context) error {
 				w.requestLook(now)
 			}
 		}
+		if err != nil {
+			return err
+		}
 		if err := w.turn(w.now(), force || exit); err != nil {
 			return err
 		}
+		w.answer(w.now())
 		if ack {
 			take <- struct{}{}
 		}

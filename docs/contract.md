@@ -105,7 +105,7 @@ store) is read when a slot starts (`internal/launchenv`), never written into a u
 
 `mate-loader watch` (`internal/watch`) sees the first packet of every connection to SSH (22) and to Zerops's terminal (65436)
 and tells HQ before the visitor's first command can run. It only copies packets: none is held, changed or refused. The
-container's own connections and those of the let-in computers are no visits; who is connected when it starts is one.
+container's own connections are no visits. It also checks who is connected when it starts.
 
 - It tells `POST /api/mate/visits` with the project's key: `{"container": "...", "items": [...]}`. An item is a visit (its way,
   address, first and last sight, number of tries), a start, a time nobody watched, or that the environment's variables
@@ -116,6 +116,24 @@ container's own connections and those of the let-in computers are no visits; who
 - Of the environment it reads `env` and `env.json` in the live env store's folder. It keeps fingerprints, never values.
 - systemd keeps its packet socket and its memory over its restart, so a crash loses no connection. A full disk stops only the
   copy a start of the container would read.
+
+The Mate's server connects to the Unix socket `/var/lib/mate-loader/watch/door` (0600). Each side writes one JSON
+object per line. A bad line, a line over 4 KiB from the server or a full queue closes that connection.
+The watcher sends `{"hello":{"container":"...","number":N}}` with its last number, then a `closing` for each
+new connection, even when HQ gets several tries together. For example, it sends
+`{"closing":{"number":7,"kind":"visit","at":"2026-01-01T00:00:00Z","visit":2,"way":"ssh","address":"192.0.2.1"}}`.
+The time is the packet's UTC time and `visit` is the first number of the visit. For `variables`, `unwatched` and
+`started` it sends only `number`, `kind` and `at` inside `closing`.
+
+After `{"read":"id"}` the watcher checks packets, drops, standing connections as needed and the environment.
+It sends all closings through N before `{"read":"id","number":N,"now":"..."}`. If capture is unavailable or
+a look failed it replies `{"read":"id","unknown":"..."}`. For `{"told":"id","number":N}` it waits until nothing
+through N needs HQ's answer, then replies `{"told":"id","number":M}` with the highest number HQ has kept.
+
+The watcher ignores SSH from addresses in `~/.t3/computer-addresses.json` unless the file includes `"vouched":true`.
+Then it sends the server a closing with `"computer":true`. The server proves the link with `{"mine":"address"}`
+within ten seconds before or after the connection. Without proof the watcher reports the visit to HQ and sends
+the closing again without `computer`, keeping the original number and time.
 
 ## The server
 

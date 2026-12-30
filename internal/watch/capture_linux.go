@@ -171,3 +171,27 @@ func (c *Capture) Drops() (uint32, error) {
 	}
 	return stats.Drops, nil
 }
+
+// A peek leaves the packet on the queue until the owner has saved it.
+func (c *Capture) Empty() (bool, error) {
+	raw, err := c.SyscallConn()
+	if err != nil {
+		return false, err
+	}
+	var readErr error
+	err = raw.Control(func(fd uintptr) {
+		for {
+			_, _, readErr = syscall.Recvfrom(int(fd), nil, syscall.MSG_PEEK|syscall.MSG_DONTWAIT)
+			if !softError(readErr) {
+				return
+			}
+		}
+	})
+	if err != nil {
+		return false, err
+	}
+	if readErr == syscall.EAGAIN {
+		return true, nil
+	}
+	return false, readErr
+}

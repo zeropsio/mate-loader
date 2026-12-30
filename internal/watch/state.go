@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"hash/crc32"
 	"io"
+	"net/netip"
 	"os"
 	"regexp"
 	"slices"
@@ -15,6 +16,8 @@ import (
 )
 
 type State struct {
+	Waiting     []computer               `json:",omitempty"`
+	Proved      map[netip.Addr]time.Time `json:",omitempty"`
 	Container   string
 	Mark        time.Time
 	Boot        string
