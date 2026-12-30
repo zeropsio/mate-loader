@@ -164,10 +164,12 @@ func (s *Sender) Send(b Batch, written func(time.Time)) {
 	if !s.begin(false) {
 		return
 	}
+	// Bind the batch to its origin before the owner can move the outbox.
+	origin, key, ok := s.facts()
 	go func() {
 		defer s.wg.Done()
 		v := Result{Batch: b}
-		resp, err := s.request(http.MethodPost, "/api/mate/visits", b.Body, written)
+		resp, err := s.request(origin, key, ok, http.MethodPost, "/api/mate/visits", b.Body, written)
 		if err == nil && resp != nil {
 			v.Outcome, v.Numbers = answer(resp)
 			resp.Body.Close()
@@ -186,8 +188,7 @@ func (s *Sender) Send(b Batch, written func(time.Time)) {
 	}()
 }
 
-func (s *Sender) request(method, path string, body []byte, written func(time.Time)) (*http.Response, error) {
-	origin, key, ok := s.facts()
+func (s *Sender) request(origin, key string, ok bool, method, path string, body []byte, written func(time.Time)) (*http.Response, error) {
 	if !ok || key == "" {
 		return nil, nil
 	}
@@ -303,7 +304,8 @@ func (s *Sender) Warm() {
 			timer.Reset(time.Second)
 			continue
 		}
-		resp, err := s.request(http.MethodHead, "/health", nil, nil)
+		origin, key, ok := s.facts()
+		resp, err := s.request(origin, key, ok, http.MethodHead, "/health", nil, nil)
 		success := err == nil && resp != nil && resp.StatusCode/100 == 2
 		if resp != nil {
 			resp.Body.Close()

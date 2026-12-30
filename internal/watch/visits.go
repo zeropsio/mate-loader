@@ -19,6 +19,7 @@ type Visit struct {
 	Number      int64
 	Way         string
 	Address     netip.Addr
+	Reported    netip.Addr
 	Began, Seen time.Time
 	Ended       *time.Time
 	Newest      int64

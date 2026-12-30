@@ -2,17 +2,22 @@ package watch
 
 import (
 	"encoding/binary"
+	"io"
 	"os"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
 )
 
-type Capture struct{ *os.File }
-type Packet struct {
-	Bytes    []byte
-	At       time.Time
-	Loopback bool
+type Capture struct {
+	*os.File
+	draining atomic.Bool
+}
+
+func (c *Capture) Drain() {
+	c.draining.Store(true)
+	c.SetReadDeadline(time.Now())
 }
 
 func OpenCapture() (*Capture, error) {
@@ -24,7 +29,7 @@ func OpenCapture() (*Capture, error) {
 		syscall.Close(fd)
 		return nil, err
 	}
-	return &Capture{os.NewFile(uintptr(fd), "packets")}, nil
+	return &Capture{File: os.NewFile(uintptr(fd), "packets")}, nil
 }
 
 func configureCapture(fd int) error {
@@ -65,12 +70,18 @@ func KeptCapture(fd int) (*Capture, error) {
 	if err := syscall.AttachLsf(fd, packetFilter[syscall.SockFilter]()); err != nil {
 		return nil, err
 	}
-	return &Capture{os.NewFile(uintptr(fd), "packets")}, nil
+	return &Capture{File: os.NewFile(uintptr(fd), "packets")}, nil
 }
 
 func (c *Capture) Peek(deadline time.Time) (Packet, error) {
 	if err := c.SetReadDeadline(deadline); err != nil {
 		return Packet{}, err
+	}
+	// Interrupting a blocked read does not prove that the queue is empty.
+	if c.draining.Load() {
+		if err := c.SetReadDeadline(time.Time{}); err != nil {
+			return Packet{}, err
+		}
 	}
 	raw, err := c.SyscallConn()
 	if err != nil {
@@ -85,6 +96,9 @@ func (c *Capture) Peek(deadline time.Time) (Packet, error) {
 		for {
 			n, m, _, from, readErr = syscall.Recvmsg(int(fd), buf[:], control[:], syscall.MSG_PEEK|syscall.MSG_DONTWAIT)
 			if !softError(readErr) {
+				if readErr == syscall.EAGAIN && c.draining.Load() {
+					readErr = io.EOF
+				}
 				return readErr != syscall.EAGAIN
 			}
 		}

@@ -21,7 +21,7 @@ func WatchFolder(ctx context.Context, dir string, names []string, changed func()
 			}
 		}
 		file, err := openFolder(dir)
-		if delay == 5*time.Second || (delay > 0 && err == nil) {
+		if delay == 0 || delay == 5*time.Second || err == nil {
 			changed()
 		}
 		delay = time.Second

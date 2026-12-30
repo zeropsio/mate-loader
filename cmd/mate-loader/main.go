@@ -1,5 +1,5 @@
 // mate-loader is the loader's one binary: run (the oneshot), wake (the wake service),
-// gate-exec (a slot's ExecStart), wdfeed (the watchdog feeder), off and status.
+// gate-exec (a slot's ExecStart), wdfeed (the watchdog feeder), watch, off and status.
 package main
 
 import (
@@ -27,6 +27,8 @@ import (
 	"github.com/zeropsio/mate-loader/internal/run"
 	"github.com/zeropsio/mate-loader/internal/server"
 	"github.com/zeropsio/mate-loader/internal/systemd"
+	"github.com/zeropsio/mate-loader/internal/units"
+	"github.com/zeropsio/mate-loader/internal/watch"
 )
 
 // Version is set at build time.
@@ -66,6 +68,14 @@ func main() {
 		code = gateExec(a[0], afterDashes(a[1:]))
 	case "wdfeed":
 		code = wdfeed()
+	case "watch":
+		if len(a) == 1 && a[0] == "--can" {
+			return
+		}
+		if len(a) != 0 {
+			usage()
+		}
+		code = cmdWatch()
 	case "status":
 		b, err := os.ReadFile(filepath.Join(dir(), "state.json"))
 		if err != nil {
@@ -85,7 +95,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: mate-loader run | wake [--no-wait] | gate-exec <slot> [-- args] | wdfeed | status | off | version")
+	fmt.Fprintln(os.Stderr, "usage: mate-loader run | wake [--no-wait] | gate-exec <slot> [-- args] | wdfeed | watch [--can] | status | off | version")
 	os.Exit(2)
 }
 
@@ -109,6 +119,35 @@ func liveEnv() (map[string]string, error) {
 	return m, nil
 }
 
+func cmdWatch() int {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	cfg := watch.Config{
+		Dir:        filepath.Join(dir(), "watch"),
+		Folder:     filepath.Dir(launchenv.LiveEnvStore),
+		Computers:  filepath.Join(getenvOr("HOME", "/home/zerops"), ".t3", "computer-addresses.json"),
+		LoaderLink: units.LoaderLink, HQ: hqFacts,
+	}
+	if err := watch.Run(ctx, cfg); err != nil {
+		log.Print("watch: ", err)
+		return 1
+	}
+	return 0
+}
+
+func hqFacts(env map[string]string) (origin, key string) {
+	origin = strings.TrimRight(strings.TrimSpace(env["T3CODE_ZEROPS_HQ_ORIGIN"]), "/")
+	if origin == "" {
+		origin = productionHQ
+	}
+	// the e2e's fake HQ: honoured only on a container whose HQ is not production
+	if o := strings.TrimRight(os.Getenv("MATE_LOADER_HQ_ORIGIN"), "/"); o != "" && origin != productionHQ {
+		origin = o
+	}
+	key = strings.TrimSpace(env["ZCP_API_KEY"])
+	return origin, key
+}
+
 // config resolves where HQ is (section 4): the live env store's origin; absent means production;
 // unreadable means ask nobody (a test HQ's key is never sent to production).
 func config() run.Config {
@@ -117,15 +156,7 @@ func config() run.Config {
 	if err != nil {
 		c.OriginErr = err
 	} else {
-		c.Origin = strings.TrimRight(strings.TrimSpace(env["T3CODE_ZEROPS_HQ_ORIGIN"]), "/")
-		if c.Origin == "" {
-			c.Origin = productionHQ
-		}
-		// the e2e's fake HQ: honoured only on a container whose HQ is not production
-		if o := strings.TrimRight(os.Getenv("MATE_LOADER_HQ_ORIGIN"), "/"); o != "" && c.Origin != productionHQ {
-			c.Origin = o
-		}
-		c.Key = strings.TrimSpace(env["ZCP_API_KEY"])
+		c.Origin, c.Key = hqFacts(env)
 		c.Project = strings.TrimSpace(env["projectId"])
 		c.Service = strings.TrimSpace(env["serviceId"])
 		if c.Key != "" {
