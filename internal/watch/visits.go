@@ -11,6 +11,8 @@ const (
 	visitInterval = 15 * time.Minute
 	rememberFor   = 2 * time.Minute
 	burst         = 5
+	// remembered bounds the connections of a long run of tries; the ones over it are counted and not known again.
+	remembered = 4096
 )
 
 type Visit struct {
@@ -156,7 +158,9 @@ func (c *Core) meet(k Key, seq *uint32, at time.Time) (*Visit, bool) {
 	}
 	if fresh {
 		r = &connection{Key: k, First: at, Seen: at}
-		c.recent[k] = r
+		if len(c.recent) < remembered {
+			c.recent[k] = r
+		}
 	}
 	if seq != nil {
 		r.Seq = seq
