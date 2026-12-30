@@ -24,8 +24,10 @@ type Config struct {
 	Dir      string // /var/lib/mate-loader
 	RunDir   string // /run/mate-loader
 	ZcpLink  string // /usr/local/bin/zcp
-	UnitDir  string // /etc/systemd/system; "" writes no drop-in
+	UnitDir  string // /etc/systemd/system; "" skips unit changes
 	ShellEnv string // /etc/zsh/zshenv; "" sets no score for commands
+
+	CurrentLoader func() bool // nil compares this process with LoaderLink
 
 	Project, Service string
 	Origin           string // HQ; "" with OriginErr set: ask nobody
@@ -172,6 +174,7 @@ func (r *Runner) Run(ctx context.Context) error {
 	if err := r.ensureDropIns(ctx); err != nil {
 		r.logf("drop-ins: %v; the next run writes them", err)
 	}
+	r.ensureWatcher(ctx)
 	if err := r.ensureCommandScore(); err != nil {
 		r.logf("the commands' memory score: %v; the next run writes it", err)
 	}
