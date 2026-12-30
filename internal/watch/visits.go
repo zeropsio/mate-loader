@@ -146,6 +146,10 @@ func (r *connection) expired(at time.Time) bool {
 }
 
 func (c *Core) meet(k Key, seq *uint32, at time.Time) (*Visit, bool) {
+	way := Way(k.Local.Port())
+	if way == "" {
+		return nil, false
+	}
 	k = unmapped(k)
 	r := c.recent[k]
 	fresh := r == nil || r.expired(at)
@@ -174,7 +178,7 @@ func (c *Core) meet(k Key, seq *uint32, at time.Time) (*Visit, bool) {
 		return nil, false
 	}
 
-	id := visitor{Way(k.Local.Port()), k.Remote.Addr()}
+	id := visitor{way, k.Remote.Addr()}
 	v := c.open[id]
 	if v != nil && !v.Standing && at.Sub(v.Seen) >= visitInterval {
 		heap.Remove(&c.Visits, v.index)

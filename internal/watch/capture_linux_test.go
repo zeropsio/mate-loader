@@ -19,7 +19,7 @@ func TestCapture(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	l, err := net.Listen("tcp4", "127.0.0.1:8081")
+	l, err := net.Listen("tcp4", "127.0.0.1:65436")
 	if err != nil {
 		t.Fatal(err)
 	}

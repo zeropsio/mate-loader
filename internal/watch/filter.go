@@ -24,8 +24,8 @@ func packetFilter[T ~instruction]() []T {
 		ret      = 0x06
 		ipv4     = 13
 		size     = 27
-		drop     = 38
-		pass     = 39
+		drop     = 37
+		pass     = 38
 	)
 	return []T{
 		{0x20, 0, 0, protocol},
@@ -64,9 +64,8 @@ func packetFilter[T ~instruction]() []T {
 		{atLeast, 0, pass - 31, 14},
 
 		{0x48, 0, 0, 2}, // Destination port at X + 2.
-		{equal, 2, 0, PortSSH},
-		{equal, 1, 0, PortZerops},
-		{equal, 0, drop - 35, PortCode},
+		{equal, 1, 0, PortSSH},
+		{equal, 0, drop - 34, PortZerops},
 		{0x50, 0, 0, 13},
 		{0x54, 0, 0, 0x12},
 		{equal, 1, 0, 2},

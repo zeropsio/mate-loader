@@ -84,7 +84,7 @@ func TestPacketFilter(t *testing.T) {
 			t.Errorf("%x verdict %d returned %d, want %d", b, v, got, want)
 		}
 	}
-	for _, port := range []uint16{22, 65436, 8081, 80} {
+	for _, port := range []uint16{22, 65436, 80} {
 		for flags := 0; flags <= 255; flags++ {
 			h := tcpHeader(port, byte(flags))
 			check(packet4(7, 0x4000, 6, h), false)
@@ -134,5 +134,21 @@ func TestPacketFilter(t *testing.T) {
 	}
 	if runFilter(t, 0x806, h) != 0 {
 		t.Error("accepted ARP")
+	}
+}
+
+func TestUnwatchedPort(t *testing.T) {
+	const port = 8081
+	if way := Way(port); way != "" {
+		t.Errorf("port %d gave way %q", port, way)
+	}
+	h := tcpHeader(port, 2)
+	for proto, b := range map[uint32][]byte{0x800: packet4(5, 0, 6, h), 0x86dd: packet6(h)} {
+		if got := runFilter(t, proto, b); got != 0 {
+			t.Errorf("filter returned %d for protocol %#x", got, proto)
+		}
+		if _, v := ReadPacket(b); v != Ignore {
+			t.Errorf("packet verdict %d for protocol %#x", v, proto)
+		}
 	}
 }

@@ -15,14 +15,12 @@ const (
 type Conn struct {
 	Local, Remote netip.AddrPort
 	State         uint8
-	UID           uint32
-	Inode         uint64
 }
 
 func ReadConns(b []byte) []Conn {
 	var conns []Conn
 	for line := range bytes.Lines(b) {
-		var fields [10][]byte
+		var fields [4][]byte
 		n := 0
 		for field := range bytes.FieldsSeq(line) {
 			fields[n] = field
@@ -40,12 +38,10 @@ func ReadConns(b []byte) []Conn {
 			continue
 		}
 		state, stateErr := strconv.ParseUint(string(fields[3]), 16, 8)
-		uid, uidErr := strconv.ParseUint(string(fields[7]), 10, 32)
-		inode, inodeErr := strconv.ParseUint(string(fields[9]), 10, 64)
-		if stateErr != nil || uidErr != nil || inodeErr != nil {
+		if stateErr != nil {
 			continue
 		}
-		conns = append(conns, Conn{Local: local, Remote: remote, State: uint8(state), UID: uint32(uid), Inode: inode})
+		conns = append(conns, Conn{Local: local, Remote: remote, State: uint8(state)})
 	}
 	return conns
 }
@@ -74,12 +70,3 @@ func procEndpoint(field []byte) (netip.AddrPort, bool) {
 
 func (c Conn) Own() bool { return c.Remote.Addr().IsLoopback() || c.Remote.Addr() == c.Local.Addr() }
 func (c Conn) Key() Key  { return Key{Remote: c.Remote, Local: c.Local} }
-
-func Client(conns []Conn, c Conn) (Conn, bool) {
-	for _, row := range conns {
-		if row.Local == c.Remote && row.Remote == c.Local {
-			return row, true
-		}
-	}
-	return Conn{}, false
-}

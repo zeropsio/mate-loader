@@ -8,7 +8,6 @@ import (
 const (
 	PortSSH    = 22
 	PortZerops = 65436
-	PortCode   = 8081
 )
 
 type Key struct{ Remote, Local netip.AddrPort }
@@ -32,8 +31,6 @@ func Way(port uint16) string {
 		return "ssh"
 	case PortZerops:
 		return "zerops"
-	case PortCode:
-		return "code"
 	}
 	return ""
 }

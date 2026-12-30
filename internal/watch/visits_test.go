@@ -106,8 +106,8 @@ func TestVisitIdentity(t *testing.T) {
 	if !fresh || v.Number != 1 || v.Times != 2 {
 		t.Errorf("second local address %+v", v)
 	}
-	s.Local = netip.MustParseAddrPort("192.0.2.3:8081")
-	if v, _ := c.Opened(s, visitStart); v.Number != 3 || v.Way != "code" {
+	s.Local = netip.MustParseAddrPort("192.0.2.3:65436")
+	if v, _ := c.Opened(s, visitStart); v.Number != 3 || v.Way != "zerops" {
 		t.Errorf("second way %+v", v)
 	}
 	s.Remote = netip.MustParseAddrPort("[2001:db8::1]:5000")
@@ -371,5 +371,14 @@ func TestPacketStreamForgetsIdleKeys(t *testing.T) {
 	}
 	if len(c.recent) != 2 {
 		t.Fatalf("remembered %d connections, want two", len(c.recent))
+	}
+}
+
+func TestUnwatchedStanding(t *testing.T) {
+	var c Core
+	k := visitPacket().Key
+	k.Local = netip.MustParseAddrPort("192.0.2.2:80")
+	if len(c.Standing([]Key{k}, visitStart)) != 0 || len(c.Due(visitStart)) != 0 {
+		t.Error("counted a connection to an unwatched port")
 	}
 }

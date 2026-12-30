@@ -23,49 +23,6 @@ func look(dir string) ([]Conn, error) {
 	return append(ReadConns(tcp), ReadConns(tcp6)...), nil
 }
 
-func NginxOwns(inode uint64) (owned, known bool) { return nginxOwns("/proc", inode) }
-
-func nginxOwns(root string, inode uint64) (owned, known bool) {
-	processes, err := os.ReadDir(root)
-	if err != nil {
-		return false, false
-	}
-	target := "socket:[" + strconv.FormatUint(inode, 10) + "]"
-	known = true
-	for _, p := range processes {
-		if _, err := strconv.Atoi(p.Name()); err != nil {
-			continue
-		}
-		dir := root + "/" + p.Name()
-		comm, err := os.ReadFile(dir + "/comm")
-		if err != nil {
-			if !os.IsNotExist(err) {
-				known = false
-			}
-			continue
-		}
-		if string(comm) != "nginx\n" {
-			continue
-		}
-		fds, err := os.ReadDir(dir + "/fd")
-		if err != nil {
-			known = false
-			continue
-		}
-		for _, fd := range fds {
-			link, err := os.Readlink(dir + "/fd/" + fd.Name())
-			if err != nil {
-				known = false
-				continue
-			}
-			if link == target {
-				return true, true
-			}
-		}
-	}
-	return false, known
-}
-
 func Boot() string {
 	b, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
 	if err != nil {
