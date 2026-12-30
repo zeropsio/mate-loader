@@ -63,7 +63,7 @@ type owner struct {
 	settling           Settling
 	computers          map[netip.Addr]bool
 	checked, modified  time.Time
-	sequence           int64
+	sequence, saved    int64
 	lookAt, extra      time.Time
 	looking, again     bool
 	rows               chan observation
@@ -260,7 +260,7 @@ func (w *owner) save(now time.Time) error {
 		return err
 	}
 	w.disk.Write(b)
-	w.sequence = w.Outbox.Sequence
+	w.sequence, w.saved = w.Outbox.Sequence, w.Core.Last
 	return nil
 }
 
@@ -272,9 +272,10 @@ func (w *owner) turn(now time.Time, force bool) error {
 		w.Outbox.Visit(v, now)
 	}
 	w.Outbox.Lost(now, w.Core.Number)
-	// The first report is already safe. A crash can lose up to a second
-	// of extra tries while the visit waits for its next report.
-	if force || w.sequence != w.Outbox.Sequence || now.Sub(w.Mark) >= time.Second {
+	// Every new connection is safe before its packet leaves the queue. In a flood a save grows
+	// with what is remembered, so there a crash may lose up to a second of a visit's extra tries.
+	fresh := w.saved != w.Core.Last && len(w.Core.recent) <= 256
+	if force || fresh || w.sequence != w.Outbox.Sequence || now.Sub(w.Mark) >= time.Second {
 		if err := w.save(now); err != nil {
 			return err
 		}

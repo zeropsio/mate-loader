@@ -10,6 +10,7 @@ import (
 	"os"
 	"runtime"
 	"slices"
+	"strconv"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -407,23 +408,33 @@ func TestOwnerDrops(t *testing.T) {
 }
 
 func TestOwnerBurst(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		q := new(queue)
-		for n := range 10 {
-			p := opening(22)
-			p.Bytes[27] = byte(n)
-			q.packets = append(q.packets, p)
-		}
-		j := new(journal)
-		w := fixture(q, j, new(sink))
-		stop := startOwner(t, w)
-		defer stop()
-		time.Sleep(time.Second)
-		synctest.Wait()
-		if j.writes != 7 || DecodeState(j.data).Core.Visits[0].Times != 10 {
-			t.Error("missing gathered count")
-		}
-	})
+	for _, tries := range []int{10, 3000} {
+		t.Run(strconv.Itoa(tries), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				q := new(queue)
+				for n := range tries {
+					p := opening(22)
+					p.Bytes[20], p.Bytes[21] = byte(n>>8), byte(n)
+					q.packets = append(q.packets, p)
+				}
+				j := new(journal)
+				w := fixture(q, j, new(sink))
+				defer startOwner(t, w)()
+				// What a crash would leave now: every try of a person, and of a flood what the last second saved.
+				if saved := DecodeState(j.data).Core.Visits[0].Times; tries == 10 && saved != tries {
+					t.Errorf("a crash would lose %d of %d tries", tries-saved, tries)
+				}
+				if j.writes > 300 {
+					t.Errorf("a flood saved %d times", j.writes)
+				}
+				time.Sleep(time.Second)
+				synctest.Wait()
+				if saved := DecodeState(j.data).Core.Visits[0].Times; saved != tries {
+					t.Errorf("gathered %d of %d tries", saved, tries)
+				}
+			})
+		})
+	}
 }
 
 func TestOwnerReplacement(t *testing.T) {
