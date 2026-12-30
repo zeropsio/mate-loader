@@ -288,7 +288,7 @@ func TestDoorTold(t *testing.T) {
 }
 
 func TestDoorComputer(t *testing.T) {
-	for _, mode := range []string{"before", "after", "restart", "legacy", "standing"} {
+	for _, mode := range []string{"before", "after", "late", "restart", "legacy", "standing"} {
 		t.Run(mode, func(t *testing.T) {
 			j := new(journal)
 			h := home(t, j)
@@ -337,7 +337,10 @@ func TestDoorComputer(t *testing.T) {
 			if l := c.next(t); l.Read != "start" {
 				t.Fatal(l)
 			}
-			if mode == "after" {
+			if mode == "late" {
+				h.offset.Store(int64(25 * time.Second))
+			}
+			if mode == "after" || mode == "late" {
 				c.ask(t, `{"mine":"192.0.2.1"}
 {"told":"sync","number":0}`)
 				if l := c.next(t); l.Told != "sync" {
@@ -351,7 +354,7 @@ func TestDoorComputer(t *testing.T) {
 				h.start(t)
 				c = h.dial(t, 3)
 			}
-			h.offset.Store(int64(11 * time.Second))
+			h.offset.Store(int64(31 * time.Second))
 			c.ask(t, `{"read":"end"}`)
 			if mode == "restart" || mode == "standing" {
 				got := c.next(t).Closing

@@ -429,7 +429,7 @@ func (w *owner) next(now time.Time) time.Duration {
 		}
 	}
 	for _, p := range w.Waiting {
-		earlier(p.At.Add(proofWindow), true)
+		earlier(p.At.Add(lateProof), true)
 	}
 	earlier(w.extra, !w.extra.IsZero())
 	earlier(w.Core.Next())

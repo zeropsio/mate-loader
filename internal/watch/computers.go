@@ -6,7 +6,11 @@ import (
 	"time"
 )
 
-const proofWindow = 10 * time.Second
+const (
+	proofWindow = 10 * time.Second
+	// A busy Mate starts a link slowly. A late proof is as good: whoever holds the address now held it then.
+	lateProof = 30 * time.Second
+)
 
 type computer struct {
 	Key    Key
@@ -38,7 +42,7 @@ func (w *owner) mine(a netip.Addr, now time.Time) {
 	}
 	w.Proved[a] = now
 	w.Waiting = slices.DeleteFunc(w.Waiting, func(p computer) bool {
-		return p.Key.Remote.Addr() == a && now.Sub(p.At).Abs() <= proofWindow
+		return p.Key.Remote.Addr() == a && now.Sub(p.At) <= lateProof
 	})
 }
 
@@ -49,7 +53,7 @@ func (w *owner) expire(now time.Time) {
 		}
 	}
 	w.Waiting = slices.DeleteFunc(w.Waiting, func(p computer) bool {
-		if now.Before(p.At.Add(proofWindow)) {
+		if now.Before(p.At.Add(lateProof)) {
 			return false
 		}
 		r := w.Core.recent[p.Key]

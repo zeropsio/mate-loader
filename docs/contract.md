@@ -132,7 +132,7 @@ through N needs HQ's answer, then replies `{"told":"id","number":M}` with the hi
 
 The watcher ignores SSH from addresses in `~/.t3/computer-addresses.json` unless the file includes `"vouched":true`.
 Then it sends the server a closing with `"computer":true`. The server proves the link with `{"mine":"address"}`
-within ten seconds before or after the connection. Without proof the watcher reports the visit to HQ and sends
+at most ten seconds before the connection or thirty after it. Without proof the watcher reports the visit to HQ and sends
 the closing again without `computer`, keeping the original number and time.
 
 ## The server
