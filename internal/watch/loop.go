@@ -6,11 +6,13 @@ import (
 	"errors"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"time"
 )
@@ -44,7 +46,8 @@ type reporter interface {
 type owner struct {
 	State
 	replaced           func() bool
-	addresses          Addresses
+	lookup             func(context.Context, string, string) ([]netip.Addr, error)
+	answers            map[string][]netip.Addr
 	cfg                Config
 	mem                Memory
 	disk               *Saver
@@ -62,12 +65,12 @@ type owner struct {
 	facts              atomic.Pointer[destination]
 	settling           Settling
 	computers          map[netip.Addr]bool
-	checked, modified  time.Time
+	modified           time.Time
 	sequence, saved    int64
 	lookAt, extra      time.Time
 	looking, again     bool
 	rows               chan observation
-	resolved           chan Addresses
+	resolved           chan map[string][]netip.Addr
 	resolving, refresh bool
 }
 
@@ -134,46 +137,61 @@ func (w *owner) resolve(ctx context.Context) {
 	}
 	names := w.Names.Other
 	if len(names) == 0 {
-		w.addresses = nil
+		w.answers = nil
+		w.Core.Addresses = nil
 		return
 	}
+	if w.lookup == nil {
+		w.lookup = net.DefaultResolver.LookupNetIP
+	}
+	previous := w.answers
 	w.resolving = true
 	go func() {
 		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
-		answers := make(chan []netip.Addr, len(names))
+		type answer struct {
+			name  string
+			addrs []netip.Addr
+		}
+		answers := make(chan answer, len(names))
 		for _, name := range names {
 			go func() {
-				a, _ := net.DefaultResolver.LookupNetIP(ctx, "ip", name)
-				answers <- a
+				a, err := w.lookup(ctx, "ip", name)
+				if err != nil {
+					var dns *net.DNSError
+					if errors.As(err, &dns) && dns.IsNotFound {
+						a = nil
+					} else {
+						a = previous[name]
+					}
+				}
+				answers <- answer{name, a}
 			}()
 		}
-		var all [][]netip.Addr
+		next := make(map[string][]netip.Addr, len(names))
 		for range names {
-			all = append(all, <-answers)
+			a := <-answers
+			next[a.name] = a.addrs
 		}
-		w.resolved <- Pair(all)
+		w.resolved <- next
 	}()
 }
 
-func (w *owner) computer(k Key, now time.Time) bool {
+func (w *owner) computer(k Key) bool {
 	if k.Local.Port() != PortSSH || w.cfg.Computers == "" {
 		return false
 	}
-	if now.Sub(w.checked) >= time.Second {
-		w.checked = now
-		info, err := os.Stat(w.cfg.Computers)
-		if err != nil {
-			w.computers = nil
-		} else if w.computers == nil || !info.ModTime().Equal(w.modified) {
-			w.computers = nil
-			var list struct{ Addresses []netip.Addr }
-			if b, err := os.ReadFile(w.cfg.Computers); err == nil && json.Unmarshal(b, &list) == nil {
-				w.modified = info.ModTime()
-				w.computers = make(map[netip.Addr]bool)
-				for _, a := range list.Addresses {
-					w.computers[a.Unmap()] = true
-				}
+	info, err := os.Stat(w.cfg.Computers)
+	if err != nil {
+		w.computers = nil
+	} else if w.computers == nil || !info.ModTime().Equal(w.modified) {
+		w.computers = nil
+		var list struct{ Addresses []netip.Addr }
+		if b, err := os.ReadFile(w.cfg.Computers); err == nil && json.Unmarshal(b, &list) == nil {
+			w.modified = info.ModTime()
+			w.computers = make(map[netip.Addr]bool)
+			for _, a := range list.Addresses {
+				w.computers[a.Unmap()] = true
 			}
 		}
 	}
@@ -207,14 +225,12 @@ func (w *owner) standing(o observation) {
 			if c.State != Established || c.Own() || Way(c.Local.Port()) == "" {
 				continue
 			}
-			if w.computer(c.Key(), o.at) {
+			if w.computer(c.Key()) {
 				w.Core.Known(c.Key())
 			}
 			keys = append(keys, c.Key())
 		}
-		for _, v := range w.Core.Standing(keys, o.at) {
-			w.fresh(v)
-		}
+		w.Core.Standing(keys, o.at)
 	}
 	if w.again {
 		w.again = false
@@ -233,25 +249,18 @@ func (w *owner) packet(p Packet, now time.Time) {
 			w.extra = now.Add(250 * time.Millisecond)
 		}
 	case Opens:
-		if w.computer(syn.Key, now) {
+		if w.computer(syn.Key) {
 			w.Core.Known(syn.Key)
 			return
 		}
-		if v, fresh := w.Core.Opened(syn, p.At); fresh {
-			w.fresh(v)
-		}
-	}
-}
-
-func (w *owner) fresh(v *Visit) {
-	// Once computers listen, tell the connected computer here, before the report.
-	if !v.Reported.IsValid() {
-		v.Reported = w.addresses.Told(v.Address)
+		w.Core.Opened(syn, p.At)
 	}
 }
 
 func (w *owner) save(now time.Time) error {
-	w.Mark = now
+	if w.sock != nil {
+		w.Mark = now
+	}
 	b, err := json.Marshal(&w.State)
 	if err != nil {
 		return err
@@ -265,10 +274,8 @@ func (w *owner) save(now time.Time) error {
 }
 
 func (w *owner) turn(now time.Time, force bool) error {
+	// Once computers listen, tell the connected computer here, before the report.
 	for _, v := range w.Core.Due(now) {
-		if v.Reported.IsValid() {
-			v.Address = v.Reported
-		}
 		w.Outbox.Visit(v, now)
 	}
 	w.Outbox.Lost(now, w.Core.Number)
@@ -357,6 +364,7 @@ func (w *owner) gap(now time.Time, reason string) {
 	log.Printf("watch: not watched, %s", reason)
 	w.Outbox.Unwatched(w.Core.Number(), w.LastReading, now, now)
 	w.LastReading = now
+	w.Mark = now
 }
 
 func (w *owner) statistics(now time.Time) error {
@@ -406,7 +414,7 @@ func (w *owner) run(ctx context.Context) error {
 	packets := make(chan reading)
 	take := make(chan struct{})
 	w.rows = make(chan observation, 1)
-	w.resolved = make(chan Addresses, 1)
+	w.resolved = make(chan map[string][]netip.Addr, 1)
 	defer func() {
 		cancel()
 		if w.sock != nil {
@@ -475,11 +483,12 @@ func (w *owner) run(ctx context.Context) error {
 			w.variables(workers, env, w.now())
 		case a := <-w.resolved:
 			w.resolving = false
+			w.answers = a
 			if w.refresh {
 				w.refresh = false
 				w.resolve(workers)
 			} else {
-				w.addresses = a
+				w.Core.Addresses = Pair(slices.Collect(maps.Values(a)))
 			}
 		case r := <-w.results:
 			w.result(r)

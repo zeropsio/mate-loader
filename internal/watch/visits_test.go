@@ -51,6 +51,42 @@ func TestFirstVisit(t *testing.T) {
 	}
 }
 
+func TestServiceVisits(t *testing.T) {
+	for _, mode := range []string{"running", "restored"} {
+		t.Run(mode, func(t *testing.T) {
+			var c Core
+			s := visitPacket()
+			four, six := s.Remote.Addr(), netip.MustParseAddr("2001:db8::1")
+			c.Opened(s, visitStart)
+			if v := oneReport(t, &c, visitStart); v.Number != 1 || v.Address != four {
+				t.Fatalf("first visit %+v", v)
+			}
+			if mode == "restored" {
+				restoreCore(t, &c)
+			}
+			c.Addresses = Addresses{four: six}
+			last := visitStart.Add(time.Second)
+			if v, fresh := c.Opened(s, last); fresh || v.Number != 1 || v.Address != four || len(c.Due(last)) != 0 {
+				t.Fatalf("repeated packet %+v, fresh %v", v, fresh)
+			}
+			at := last.Add(time.Second)
+			s.Seq++
+			c.Opened(s, at)
+			if v := oneReport(t, &c, at); v.Number != 2 || v.Address != six || v.Times != 1 {
+				t.Fatalf("new IPv4 connection %+v", v)
+			}
+			s.Remote = netip.AddrPortFrom(six, s.Remote.Port())
+			c.Opened(s, at)
+			if v := oneReport(t, &c, at); v.Number != 2 || v.Address != six || v.Times != 2 {
+				t.Fatalf("IPv6 connection %+v", v)
+			}
+			if v := oneReport(t, &c, last.Add(15*time.Minute)); v.Number != 1 || v.Ended == nil || !v.Ended.Equal(last) {
+				t.Fatalf("ended visit %+v", v)
+			}
+		})
+	}
+}
+
 func TestRepeatedPacketAndLook(t *testing.T) {
 	var c Core
 	s := visitPacket()

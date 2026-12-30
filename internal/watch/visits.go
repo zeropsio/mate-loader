@@ -19,7 +19,6 @@ type Visit struct {
 	Number      int64
 	Way         string
 	Address     netip.Addr
-	Reported    netip.Addr
 	Began, Seen time.Time
 	Ended       *time.Time
 	Newest      int64
@@ -40,6 +39,7 @@ type visitor struct {
 
 type connection struct {
 	Key                Key
+	Address            netip.Addr
 	Seq                *uint32
 	First, Seen        time.Time
 	Standing, Excluded bool
@@ -47,13 +47,14 @@ type connection struct {
 }
 
 type Core struct {
-	Last     int64
-	Visits   deadlines
-	Ended    []Visit
-	Excluded []Key
-	open     map[visitor]*Visit
-	recent   map[Key]*connection
-	sweep    time.Time
+	Addresses Addresses
+	Last      int64
+	Visits    deadlines
+	Ended     []Visit
+	Excluded  []Key
+	open      map[visitor]*Visit
+	recent    map[Key]*connection
+	sweep     time.Time
 }
 
 func (c *Core) Number() int64 {
@@ -162,7 +163,7 @@ func (c *Core) meet(k Key, seq *uint32, at time.Time) (*Visit, bool) {
 		}
 	}
 	if fresh {
-		r = &connection{Key: k, First: at, Seen: at}
+		r = &connection{Key: k, Address: c.Addresses.Told(k.Remote.Addr()), First: at, Seen: at}
 		if len(c.recent) < remembered {
 			c.recent[k] = r
 		}
@@ -179,7 +180,7 @@ func (c *Core) meet(k Key, seq *uint32, at time.Time) (*Visit, bool) {
 		return nil, false
 	}
 
-	id := visitor{way, k.Remote.Addr()}
+	id := visitor{way, r.Address}
 	v := c.open[id]
 	if v != nil && !v.Standing && at.Sub(v.Seen) >= visitInterval {
 		heap.Remove(&c.Visits, v.index)

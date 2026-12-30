@@ -243,7 +243,7 @@ func TestOwnerSources(t *testing.T) {
 					w.look = func() ([]Conn, error) { return []Conn{{k.Local, k.Remote, Established}}, nil }
 					want = "ssh"
 				case "address":
-					w.addresses = Addresses{visitPacket().Remote.Addr(): netip.MustParseAddr("2001:db8::1")}
+					w.Core.Addresses = Addresses{visitPacket().Remote.Addr(): netip.MustParseAddr("2001:db8::1")}
 					q.packets = []Packet{p}
 					want = "ssh"
 				}
@@ -270,6 +270,58 @@ func TestOwnerSources(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestOwnerNewComputer(t *testing.T) {
+	path := t.TempDir() + "/computers"
+	w := fixture(new(queue), new(journal), new(sink))
+	w.cfg.Computers = path
+	for i, addr := range []string{"192.0.2.1", "192.0.2.3"} {
+		if err := os.WriteFile(path, []byte(`{"addresses":["`+addr+`"]}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		modified := visitStart.Add(time.Duration(i) * time.Second)
+		if err := os.Chtimes(path, modified, modified); err != nil {
+			t.Fatal(err)
+		}
+		p := opening(22)
+		p.At = visitStart.Add(time.Duration(i) * time.Millisecond)
+		p.Bytes[15] = netip.MustParseAddr(addr).As4()[3]
+		w.packet(p, p.At)
+	}
+	if len(w.Core.Visits) != 0 {
+		t.Error("counted a computer as a visitor")
+	}
+}
+
+func TestOwnerLookup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := fixture(new(queue), new(journal), new(sink))
+		w.Names.Other = []string{"service"}
+		four, six := visitPacket().Remote.Addr(), netip.MustParseAddr("2001:db8::1")
+		calls := 0
+		w.lookup = func(context.Context, string, string) ([]netip.Addr, error) {
+			calls++
+			switch calls {
+			case 1:
+				return []netip.Addr{four, six}, nil
+			case 2:
+				return nil, context.DeadlineExceeded
+			default:
+				return nil, &net.DNSError{IsNotFound: true}
+			}
+		}
+		defer startOwner(t, w)()
+		for i, want := range []netip.Addr{six, six, four} {
+			time.Sleep(time.Minute)
+			synctest.Wait()
+			s := visitPacket()
+			s.Seq = uint32(i)
+			if v, _ := w.Core.Opened(s, time.Now()); v.Address != want {
+				t.Errorf("lookup %d gave %v, want %v", i+1, v.Address, want)
+			}
+		}
+	})
 }
 
 func TestOwnerEnv(t *testing.T) {
@@ -334,6 +386,22 @@ func TestOwnerWatchdog(t *testing.T) {
 }
 
 func TestOwnerNoSocket(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		j := new(journal)
+		w := fixture(new(queue), j, new(sink))
+		w.sock = nil
+		w.open = func() socket { return nil }
+		end := time.Now()
+		w.replaced = func() bool { return time.Since(end) >= 2*time.Minute }
+		if err := w.run(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		_, gap, _ := Begin(Found{Memory: DecodeState(j.data), Boot: "same", Now: time.Now()})
+		if gap.From == nil || !gap.From.Equal(end) {
+			t.Errorf("missed from %v, want %v", gap.From, end)
+		}
+	})
+
 	synctest.Test(t, func(t *testing.T) {
 		w := fixture(new(queue), new(journal), new(sink))
 		w.sock = nil
