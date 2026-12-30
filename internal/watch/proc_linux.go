@@ -68,6 +68,7 @@ func SystemStopping(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "systemctl", "is-system-running")
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH")} // without NOTIFY_SOCKET, whose word is only the watcher's
 	out, _ := cmd.Output()
 	return strings.TrimSpace(string(out)) == "stopping"
 }

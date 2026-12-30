@@ -14,6 +14,8 @@ each section names its owner. zcp's side of the same seam is `zeropsio/zcp:docs/
 | `/var/lib/mate-loader/mate-current` | symlink to the committed Mate's directory | `internal/run/mate.go` |
 | `/usr/local/bin/zcp` | symlink to the committed zcp | `internal/run/mate.go` |
 | `/var/lib/mate-loader/loader/boot.json` | the bootstrap's record: good and previous loader | `cmd/mate-boot` |
+| `/var/lib/mate-loader/watch/state.json` | what the watcher saw and has not yet told; it is kept in memory over a restart and here over a start of the container | `internal/watch/state.go` |
+| `~/.t3/computer-addresses.json` | written by the Mate server, read by the watcher: `{"addresses": [...]}`, from which the computers its person let in dial port 22. Absent: every connection counts | `internal/watch/loop.go` |
 | `/run/mate-loader/gate.sock` | the gate a slot's server is started through (held during a run) | `internal/gate` |
 
 A component's directory holds the payload (`zcp`, or the Mate under `package/` with its
@@ -92,8 +94,28 @@ the kernel takes a command before the server or another turn.
 again after 3 s, then after a growing delay up to 5 min; a zcp the loader installs starts at once. The
 count starts over once zcp-work has stayed up for an hour. An end with exit code 2 is not restarted by systemd:
 the next loader run starts it again and tells it as one end.
+`mate-watch.service` is written, linked and kept running by the loader too (`internal/run/watcher.go`), only by a loader that
+`/usr/local/lib/mate-loader/mate-loader` names, never by one on trial. It runs `mate-loader watch` as `zerops` with
+`CAP_NET_RAW` alone and is up before Zerops's daemon lets anybody in; one that is missing, broken or frozen delays that by at
+most 2 s and keeps nobody out. See The watcher.
 A new inbox file wakes a run through the path unit. The server's changing environment (the live env
 store) is read when a slot starts (`internal/launchenv`), never written into a unit.
+
+## The watcher
+
+`mate-loader watch` (`internal/watch`) sees the first packet of every connection to SSH (22) and to Zerops's terminal (65436)
+and tells HQ before the visitor's first command can run. It only copies packets: none is held, changed or refused. The
+container's own connections and those of the let-in computers are no visits; who is connected when it starts is one.
+
+- It tells `POST /api/mate/visits` with the project's key: `{"container": "...", "items": [...]}`. An item is a visit (its way,
+  address, first and last sight, number of tries), a start, a time nobody watched, or that the environment's variables
+  changed (no name, no value). It is resent until HQ's own answer names its number in
+  `kept`; any other answer, a balancer's among them, keeps it. An empty list says every 4 minutes that somebody watches.
+- The address of a service that dials over IPv4 is told as its IPv6 one, found by the project's own names.
+- What it did not see it says: a start of the container without a clean end before it, dropped packets, no socket.
+- Of the environment it reads `env` and `env.json` in the live env store's folder. It keeps fingerprints, never values.
+- systemd keeps its packet socket and its memory over its restart, so a crash loses no connection. A full disk stops only the
+  copy a start of the container would read.
 
 ## The server
 

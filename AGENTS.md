@@ -5,7 +5,7 @@ stages them, starts them behind a gate, judges them and commits or marks them fa
 disk (`/var/lib/mate-loader`) is its authority; every effect is preceded by a durable write of it.
 
 Two binaries ship from `cmd/`: `mate-loader` (the run, the wake, a slot's `gate-exec`, the watchdog
-feeder `wdfeed`, `status`, `off`) and `mate-boot` (the bootstrap: keeps the units, picks which loader runs, proves a staged newer
+feeder `wdfeed`, the watcher of who enters the container `watch`, `status`, `off`) and `mate-boot` (the bootstrap: keeps the units, picks which loader runs, proves a staged newer
 loader before promoting it). `mate-release` writes a release's `release.json`; this repository's
 and the Mate's release workflows run it.
 
